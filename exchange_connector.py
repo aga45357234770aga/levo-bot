@@ -212,32 +212,54 @@ class BinanceMEXCConnector:
         """MEXC Vadeli (Futures) hesabindaki USDT bakiyesini ve API baglantisini test eder."""
         return self._mexc_private_request("GET", "/api/v1/private/account/asset/USDT")
 
+    def get_contract_detail(self, mexc_symbol: str) -> Dict:
+        try:
+            resp = self._http_get(f"{self.MEXC_CONTRACT}/api/v1/contract/detail?symbol={mexc_symbol}", timeout=6)
+            return resp.get("data", {}) if isinstance(resp, dict) else {}
+        except Exception:
+            return {}
+
+    def calc_mexc_contract_vol(self, mexc_symbol: str, notional_usdt: float, price: float) -> int:
+        detail = self.get_contract_detail(mexc_symbol)
+        c_size = float(detail.get("contractSize", 1.0) or 1.0)
+        min_vol = int(detail.get("minVol", 1) or 1)
+        if price <= 0 or c_size <= 0:
+            return min_vol
+        raw_vol = int(round(notional_usdt / (price * c_size)))
+        return max(min_vol, raw_vol)
+
     def submit_mexc_futures_order(
         self,
         mexc_symbol: str,
         direction: str,
-        vol: float,
+        vol: int,
         leverage: int = 10,
         stop_loss_price: Optional[float] = None,
         take_profit_price: Optional[float] = None,
+        is_close: bool = False,
     ) -> Dict:
         """
         MEXC Vadeli (Contract) piyasa emri gonderir.
-        side: 1 = Open Long, 3 = Open Short | openType: 1 = Isolated (Izole) | type: 5 = Market
+        Acilis: side 1 = Open Long, 3 = Open Short
+        Kapanis: side 4 = Close Long, 2 = Close Short
+        openType: 1 = Isolated (Izole) | type: 5 = Market
         """
-        if not self.live_trading:
-            return {"success": False, "message": "Test modu aktif (live_trading=False)."}
-        side_code = 1 if direction.upper() == "LONG" else 3
+        if not self.mexc_api_key or not self.mexc_api_secret:
+            return {"success": False, "message": "MEXC API tanimli degil."}
+        if is_close:
+            side_code = 4 if direction.upper() == "LONG" else 2
+        else:
+            side_code = 1 if direction.upper() == "LONG" else 3
         payload = {
             "symbol": mexc_symbol,
-            "vol": vol,
+            "vol": int(max(1, vol)),
             "leverage": leverage,
             "side": side_code,
             "type": 5,      # Market Order
             "openType": 1,  # Isolated Margin
         }
-        if stop_loss_price:
+        if stop_loss_price and not is_close:
             payload["stopLossPrice"] = stop_loss_price
-        if take_profit_price:
+        if take_profit_price and not is_close:
             payload["takeProfitPrice"] = take_profit_price
         return self._mexc_private_request("POST", "/api/v1/private/order/submit", payload)

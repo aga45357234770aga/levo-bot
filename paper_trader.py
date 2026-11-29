@@ -225,6 +225,17 @@ class PaperTradingBot:
         for sym in to_close:
             closed_item = self.open_positions.pop(sym)
             self.closed_trades.insert(0, closed_item)
+            if self.connector.mexc_api_key:
+                try:
+                    self.connector.submit_mexc_futures_order(
+                        sym[:-4] + "_USDT",
+                        closed_item["direction"],
+                        vol=int(closed_item.get("mexc_vol", 1) or 1),
+                        leverage=self.leverage,
+                        is_close=True,
+                    )
+                except Exception:
+                    pass
             diff_init = self.balance - self.initial_balance
             send_telegram_alert(
                 f"🏁 <b>İşlem Kapandı:</b> {sym} ({closed_item['direction']})\n"
@@ -251,6 +262,17 @@ class PaperTradingBot:
         pos["close_reason"] = "MANUEL_KAPATMA"
         pos["closed_at"] = now_tr_str()
         closed = self.open_positions.pop(sym)
+        if self.connector.mexc_api_key:
+            try:
+                self.connector.submit_mexc_futures_order(
+                    sym[:-4] + "_USDT",
+                    closed["direction"],
+                    vol=int(closed.get("mexc_vol", 1) or 1),
+                    leverage=self.leverage,
+                    is_close=True,
+                )
+            except Exception:
+                pass
         self.closed_trades.insert(0, closed)
         self.save_state()
         diff_init = self.balance - self.initial_balance
@@ -316,10 +338,25 @@ class PaperTradingBot:
                 fee_rate = self.get_fee_rate(sig["exchange"])
                 entry_fee = notional * fee_rate
                 self.balance -= entry_fee
+                mexc_sym = sym[:-4] + "_USDT"
+                mexc_vol = 1
+                if self.connector.mexc_api_key:
+                    try:
+                        mexc_vol = self.connector.calc_mexc_contract_vol(mexc_sym, notional, sig["last_price"])
+                        self.connector.submit_mexc_futures_order(
+                            mexc_sym,
+                            sig["direction"],
+                            vol=mexc_vol,
+                            leverage=self.leverage,
+                            stop_loss_price=stop,
+                        )
+                    except Exception:
+                        pass
 
                 self.open_positions[sym] = {
                     "id": f"{sym}_{int(time.time())}",
                     "symbol": sym,
+                    "mexc_vol": mexc_vol,
                     "exchange": sig["exchange"],
                     "direction": sig["direction"],
                     "grade": sig["grade"],
