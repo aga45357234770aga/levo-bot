@@ -14,7 +14,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from datetime import datetime
 
-from paper_trader import PaperTradingBot, STATE_FILE, now_tr_str
+from paper_trader import PaperTradingBot, STATE_FILE, now_tr_str, send_telegram_alert
 
 PORT = int(os.environ.get("PORT", 8501))
 BOT = PaperTradingBot()
@@ -117,10 +117,24 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
     <div class="hint" id="lastScan">Son Tarama: Yükleniyor... | Strateji: Özel Fibonacci (1.8x) + Mavi Kutular + OB/FVG + 14 Koşul Tablosu</div>
   </div>
   <div class="actions">
+    <button class="btn-primary" id="tgBtn" style="background:#0ea5e9;" onclick="toggleTelegramBox()">📱 Telegram Bağla</button>
     <button class="btn-primary" style="background:#8b5cf6;" onclick="goToHistory()">📜 Geçmiş İşlemler (<span id="closedCountBtn">0</span>)</button>
     <a class="btn-tv" href="https://tr.tradingview.com/chart/" target="_blank">📈 TradingView'ı Aç</a>
     <button class="btn-primary" id="scanBtn" onclick="triggerScan()">🔄 Şimdi Tara (300 Coin)</button>
     <button class="btn-danger" id="toggleBtn" onclick="toggleBot()">🛑 Acil Durdur</button>
+  </div>
+</div>
+
+<div class="section" id="telegramBox" style="display:none; border-color:#0ea5e9;">
+  <div class="section-head">
+    <h2>📱 Telegram Canlı Bildirim Ayarları (@Arjun72bot)</h2>
+    <span class="hint">Bilgileriniz GitHub'a yazılmaz, doğrudan canlı sunucu hafızasına kaydedilir.</span>
+  </div>
+  <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+    <input class="search" id="tgToken" style="width:340px;" placeholder="Bot Token (Örn: 9046939996:AAE...)" />
+    <input class="search" id="tgChatId" style="width:180px;" placeholder="Chat ID (Örn: 5504229279)" />
+    <button class="btn-success" onclick="saveTelegramConfig()">💾 Kaydet ve Test Mesajı Gönder</button>
+    <span id="tgStatusMsg" style="font-size:13px; font-weight:600;"></span>
   </div>
 </div>
 
@@ -227,6 +241,38 @@ function switchTab(name, el) {
   });
 }
 
+function toggleTelegramBox() {
+  const box = document.getElementById('telegramBox');
+  box.style.display = box.style.display === 'none' ? 'block' : 'none';
+}
+
+async function saveTelegramConfig() {
+  const token = (document.getElementById('tgToken').value || '').trim();
+  const chat_id = (document.getElementById('tgChatId').value || '').trim();
+  const msgEl = document.getElementById('tgStatusMsg');
+  if (!token || !chat_id) {
+    msgEl.className = 'neg';
+    msgEl.innerText = '⚠️ Lütfen Token ve Chat ID alanlarını doldurun.';
+    return;
+  }
+  msgEl.className = '';
+  msgEl.innerText = '⏳ Kaydediliyor ve test mesajı gönderiliyor...';
+  const res = await fetch('/api/telegram', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token, chat_id })
+  });
+  const data = await res.json();
+  if (data.ok) {
+    msgEl.className = 'pos';
+    msgEl.innerText = '✅ Telegram bağlandı! Telefonunuza test mesajı gönderildi.';
+    await fetchState();
+  } else {
+    msgEl.className = 'neg';
+    msgEl.innerText = '❌ Hata: ' + (data.error || 'Bağlantı kurulamadı');
+  }
+}
+
 function goToHistory() {
   const tabs = document.querySelectorAll('.tab');
   switchTab('history', tabs[2]);
@@ -281,6 +327,16 @@ function renderAll() {
   document.getElementById('kpiVol300').innerText = `${(STATE.volatile_300 || []).length} Coin`;
   document.getElementById('kpiSignals').innerText = (STATE.signals_feed || []).length;
   document.getElementById('closedCountBtn').innerText = (STATE.closed_trades || []).length;
+  const tgBtn = document.getElementById('tgBtn');
+  if (tgBtn) {
+    if (STATE.telegram_configured) {
+      tgBtn.style.background = '#10b981';
+      tgBtn.innerText = '📱 Telegram: AKTİF';
+    } else {
+      tgBtn.style.background = '#0ea5e9';
+      tgBtn.innerText = '📱 Telegram Bağla';
+    }
+  }
 
   const rb = document.getElementById('runBadge');
   const tb = document.getElementById('toggleBtn');
@@ -552,6 +608,30 @@ class BotRequestHandler(BaseHTTPRequestHandler):
             with BOT_LOCK:
                 closed = BOT.manual_close_position(sym)
             self._send_json({"ok": closed is not None, "closed": closed})
+        elif parsed.path == "/api/telegram":
+            length = int(self.headers.get("Content-Length", 0) or 0)
+            raw = self.rfile.read(length).decode("utf-8", errors="ignore")
+            try:
+                payload = json.loads(raw)
+            except Exception:
+                payload = {}
+            token = str(payload.get("token", "")).strip()
+            chat_id = str(payload.get("chat_id", "")).strip()
+            if not token or not chat_id:
+                self._send_json({"ok": False, "error": "Token ve Chat ID gerekli"})
+                return
+            os.environ["TELEGRAM_BOT_TOKEN"] = token
+            os.environ["TELEGRAM_CHAT_ID"] = chat_id
+            with BOT_LOCK:
+                BOT.save_state()
+                bal = BOT.balance
+                open_cnt = len(BOT.open_positions)
+            send_telegram_alert(
+                f"✅ <b>KriptoLevo Canlı Sunucu (Railway) Telegram Bildirimleri Aktif!</b>\n"
+                f"💰 Güncel Bakiye: <b>${bal:.2f}</b> | Açık İşlem: <b>{open_cnt}/5</b>\n"
+                f"Bundan sonra tüm yeni işlem açılışları ve TP1/TP2/Stop kapanışları anlık olarak buraya gelecek."
+            )
+            self._send_json({"ok": True, "telegram_configured": True})
         elif parsed.path == "/webhook":
             length = int(self.headers.get("Content-Length", 0) or 0)
             raw = self.rfile.read(length).decode("utf-8", errors="ignore")
