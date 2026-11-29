@@ -50,7 +50,7 @@ EXCHANGE_TAKER_FEES = {
 class PaperTradingBot:
     def __init__(
         self,
-        initial_balance: float = 100.0,
+        initial_balance: float = 20.02,
         max_positions: int = 5,
         risk_per_trade_pct: float = 2.0,
         leverage: int = 10,
@@ -84,6 +84,7 @@ class PaperTradingBot:
             try:
                 with open(STATE_FILE, "r", encoding="utf-8") as f:
                     data = json.load(f)
+                self.initial_balance = data.get("initial_balance", self.initial_balance)
                 self.balance = data.get("balance", self.initial_balance)
                 self.is_running = data.get("is_running", True)
                 self.last_scan_time = data.get("last_scan_time")

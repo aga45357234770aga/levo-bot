@@ -111,7 +111,7 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
 <div class="header">
   <div class="title-wrap">
     <h1>🤖 Arjun Otomatik Al-Sat Botu
-      <span class="badge badge-test">TEST MODU (SANAL BAKİYE)</span>
+      <span id="modeBadge" class="badge badge-run">🟢 CANLI MOD (MEXC VADELİ)</span>
       <span id="runBadge" class="badge badge-run">ÇALIŞIYOR</span>
     </h1>
     <div class="hint" id="lastScan">Son Tarama: Yükleniyor... | Strateji: Özel Fibonacci (1.8x) + Mavi Kutular + OB/FVG + 14 Koşul Tablosu</div>
@@ -711,6 +711,14 @@ class BotRequestHandler(BaseHTTPRequestHandler):
                     return
                 data_obj = check.get("data") or {}
                 mexc_usdt = float(data_obj.get("equity", data_obj.get("availableBalance", 0.0)) or 0.0)
+                if payload.get("reset_to_live"):
+                    BOT.live_trading = True
+                    BOT.connector.live_trading = True
+                    if mexc_usdt > 0:
+                        BOT.initial_balance = round(mexc_usdt, 2)
+                        BOT.balance = round(mexc_usdt, 2)
+                    BOT.open_positions = {}
+                    BOT.closed_trades = []
                 BOT.save_state()
             send_telegram_alert(
                 f"🔑 <b>MEXC Vadeli İşlemler (Futures) API Bağlantısı Doğrulandı!</b>\n"
