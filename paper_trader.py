@@ -276,7 +276,7 @@ class PaperTradingBot:
 
         signals: List[Dict] = []
         candidates = top300[:scan_limit]
-        with ThreadPoolExecutor(max_workers=12) as pool:
+        with ThreadPoolExecutor(max_workers=5) as pool:
             futures = [pool.submit(self._analyze_single_coin, c) for c in candidates]
             for fut in as_completed(futures):
                 res = fut.result()

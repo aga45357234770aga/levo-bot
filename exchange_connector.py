@@ -53,7 +53,7 @@ class BinanceMEXCConnector:
     # =========================================================================
     # 1. SADECE MEXC VADELİ İŞLEMLER (FUTURES) EN YÜKSEK VOLATİLİTELİ 300 COİN TARAMASI
     # =========================================================================
-    def fetch_top_volatile_coins(self, top_n: int = 300, min_quote_vol_usdt: float = 500_000.0) -> List[Dict]:
+    def fetch_top_volatile_coins(self, top_n: int = 300, min_quote_vol_usdt: float = 100_000.0) -> List[Dict]:
         """
         Sadece MEXC Vadeli İşlemler (Futures / Contract) borsasındaki tüm USDT paritelerini çeker,
         24 saatlik volatilite yüzdesini ((High - Low) / Low * 100 ve |PriceChangePct|) hesaplar
