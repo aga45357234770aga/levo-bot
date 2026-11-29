@@ -184,6 +184,37 @@ class PaperTradingBot:
                             self.open_positions[k]["mexc_vol"] = int(mp.get("holdVol", 1) or 1)
                             self.open_positions[k]["margin_usdt"] = round(float(mp.get("im", self.open_positions[k]["margin_usdt"])), 2)
                             self.open_positions[k]["unrealized_pnl_usdt"] = round(float(mp.get("unRealizedPnl", 0.0)), 2)
+                h_resp = self.connector._mexc_private_request("GET", "/api/v1/private/position/list/history_positions", {"page_num": 1, "page_size": 30})
+                if h_resp.get("success") and isinstance(h_resp.get("data"), list):
+                    known_ids = {str(c.get("id")) for c in self.closed_trades}
+                    mexc_hist = []
+                    for hp in h_resp["data"]:
+                        pid = str(hp.get("positionId", ""))
+                        hsym = hp.get("symbol", "").replace("_", "")
+                        hdir = "LONG" if int(hp.get("positionType", 1)) == 1 else "SHORT"
+                        hpnl = round(float(hp.get("realised", 0.0) or 0.0), 2)
+                        utime = int(hp.get("updateTime", int(time.time() * 1000)))
+                        closed_str = datetime.fromtimestamp(utime / 1000.0, TR_TZ).strftime("%Y-%m-%d %H:%M:%S")
+                        item_obj = {
+                            "id": pid,
+                            "symbol": hsym,
+                            "exchange": "MEXC",
+                            "direction": hdir,
+                            "entry_price": float(hp.get("openAvgPrice", 0.0)),
+                            "exit_price": float(hp.get("closeAvgPrice", 0.0)),
+                            "realized_pnl_usdt": hpnl,
+                            "close_reason": "MEXC_TP_KÂR_AL" if hpnl >= 0 else "MEXC_STOP_LOSS",
+                            "closed_at": closed_str,
+                        }
+                        mexc_hist.append(item_obj)
+                        if known_ids and pid not in known_ids:
+                            diff_init = self.balance - self.initial_balance
+                            send_telegram_alert(
+                                f"🏁 <b>MEXC Canlı İşlem Kapandı:</b> {hsym} ({hdir})\n"
+                                f"Giriş: {item_obj['entry_price']} → Çıkış: {item_obj['exit_price']} | Net Kâr/Zarar: <b>{hpnl:+.2f} USDT</b>\n"
+                                f"💰 <b>Güncel MEXC Kasa: {self.balance:.2f} USDT</b> (Toplam Fark: <b>{diff_init:+.2f} USDT</b>)"
+                            )
+                    self.closed_trades = mexc_hist
             except Exception:
                 pass
         to_close = []
@@ -197,7 +228,8 @@ class PaperTradingBot:
             fee_rate = self.get_fee_rate(pos.get("exchange", "BINANCE"))
             pnl_pct = ((cur_price - entry) / entry) if direction == "LONG" else ((entry - cur_price) / entry)
             est_exit_fee = pos["remaining_notional"] * fee_rate
-            pos["unrealized_pnl_usdt"] = round((pos["remaining_notional"] * pnl_pct) - est_exit_fee, 2)
+            if not self.connector.mexc_api_key:
+                pos["unrealized_pnl_usdt"] = round((pos["remaining_notional"] * pnl_pct) - est_exit_fee, 2)
 
             # Stop kontrolü
             hit_stop = (cur_price <= pos["stop_price"]) if direction == "LONG" else (cur_price >= pos["stop_price"])
@@ -351,6 +383,12 @@ class PaperTradingBot:
 
                 entry = sig["entry_price"]
                 stop = sig["stop_price"]
+                cur_p = sig["last_price"]
+                tp1_p = sig["tp1"]
+                if sig["direction"] == "LONG" and not (stop < cur_p < tp1_p):
+                    continue
+                if sig["direction"] == "SHORT" and not (tp1_p < cur_p < stop):
+                    continue
                 stop_dist = abs(entry - stop) / max(entry, 1e-12)
                 if stop_dist <= 0.001:
                     continue
@@ -373,6 +411,7 @@ class PaperTradingBot:
                         vol=mexc_vol,
                         leverage=self.leverage,
                         stop_loss_price=stop,
+                        take_profit_price=sig["tp1"],
                     )
                     if not order_res.get("success"):
                         continue
