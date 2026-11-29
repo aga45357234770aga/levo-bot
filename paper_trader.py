@@ -163,6 +163,29 @@ class PaperTradingBot:
         return EXCHANGE_TAKER_FEES.get((exchange or "BINANCE").upper(), 0.0005)
 
     def update_open_positions(self, price_map: Dict[str, float]):
+        if self.connector.mexc_api_key:
+            try:
+                b_resp = self.connector.get_mexc_usdt_balance()
+                if b_resp.get("success") and b_resp.get("data"):
+                    bd = b_resp["data"]
+                    eq = float(bd.get("equity", 0.0) or 0.0)
+                    unr = float(bd.get("unrealized", 0.0) or 0.0)
+                    if eq > 0:
+                        self.balance = round(eq - unr, 2)
+                p_resp = self.connector._mexc_private_request("GET", "/api/v1/private/position/open_positions")
+                if p_resp.get("success") and isinstance(p_resp.get("data"), list):
+                    live_map = {item.get("symbol", "").replace("_", ""): item for item in p_resp["data"]}
+                    for k in list(self.open_positions.keys()):
+                        if k not in live_map:
+                            self.open_positions.pop(k, None)
+                        else:
+                            mp = live_map[k]
+                            self.open_positions[k]["entry_price"] = float(mp.get("openAvgPrice", self.open_positions[k]["entry_price"]))
+                            self.open_positions[k]["mexc_vol"] = int(mp.get("holdVol", 1) or 1)
+                            self.open_positions[k]["margin_usdt"] = round(float(mp.get("im", self.open_positions[k]["margin_usdt"])), 2)
+                            self.open_positions[k]["unrealized_pnl_usdt"] = round(float(mp.get("unRealizedPnl", 0.0)), 2)
+            except Exception:
+                pass
         to_close = []
         for sym, pos in self.open_positions.items():
             cur_price = price_map.get(sym)
