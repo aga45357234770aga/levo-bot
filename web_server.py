@@ -117,11 +117,25 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
     <div class="hint" id="lastScan">Son Tarama: Yükleniyor... | Strateji: Özel Fibonacci (1.8x) + Mavi Kutular + OB/FVG + 14 Koşul Tablosu</div>
   </div>
   <div class="actions">
+    <button class="btn-primary" id="mexcBtn" style="background:#f59e0b;" onclick="toggleMexcBox()">🔑 MEXC Bağla</button>
     <button class="btn-primary" id="tgBtn" style="background:#0ea5e9;" onclick="toggleTelegramBox()">📱 Telegram Bağla</button>
     <button class="btn-primary" style="background:#8b5cf6;" onclick="goToHistory()">📜 Geçmiş İşlemler (<span id="closedCountBtn">0</span>)</button>
     <a class="btn-tv" href="https://tr.tradingview.com/chart/" target="_blank">📈 TradingView'ı Aç</a>
     <button class="btn-primary" id="scanBtn" onclick="triggerScan()">🔄 Şimdi Tara (300 Coin)</button>
     <button class="btn-danger" id="toggleBtn" onclick="toggleBot()">🛑 Acil Durdur</button>
+  </div>
+</div>
+
+<div class="section" id="mexcBox" style="display:none; border-color:#f59e0b;">
+  <div class="section-head">
+    <h2>🔑 MEXC Vadeli İşlemler (Futures) API Bağlantısı</h2>
+    <span class="hint">Anahtarlarınız GitHub'a yazılmaz, doğrudan canlı sunucu hafızasına güvenle kaydedilir.</span>
+  </div>
+  <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+    <input class="search" id="mexcKey" style="width:260px;" placeholder="MEXC Access Key (mx0vgl...)" />
+    <input class="search" id="mexcSecret" type="password" style="width:280px;" placeholder="MEXC Secret Key" />
+    <button class="btn-success" onclick="saveMexcConfig()">💾 MEXC Bağla ve Test Et</button>
+    <span id="mexcStatusMsg" style="font-size:13px; font-weight:600;"></span>
   </div>
 </div>
 
@@ -241,6 +255,38 @@ function switchTab(name, el) {
   });
 }
 
+function toggleMexcBox() {
+  const box = document.getElementById('mexcBox');
+  box.style.display = box.style.display === 'none' ? 'block' : 'none';
+}
+
+async function saveMexcConfig() {
+  const api_key = (document.getElementById('mexcKey').value || '').trim();
+  const api_secret = (document.getElementById('mexcSecret').value || '').trim();
+  const msgEl = document.getElementById('mexcStatusMsg');
+  if (!api_key || !api_secret) {
+    msgEl.className = 'neg';
+    msgEl.innerText = '⚠️ Lütfen Access Key ve Secret Key alanlarını doldurun.';
+    return;
+  }
+  msgEl.className = '';
+  msgEl.innerText = '⏳ MEXC Vadeli İşlemler hesabı doğrulanıyor...';
+  const res = await fetch('/api/mexc', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ api_key, api_secret })
+  });
+  const data = await res.json();
+  if (data.ok) {
+    msgEl.className = 'pos';
+    msgEl.innerText = '✅ MEXC Futures Bağlandı! Vadeli USDT Bakiyesi: $' + Number(data.mexc_usdt || 0).toFixed(2);
+    await fetchState();
+  } else {
+    msgEl.className = 'neg';
+    msgEl.innerText = '❌ Hata: ' + (data.error || 'MEXC bağlantısı kurulamadı');
+  }
+}
+
 function toggleTelegramBox() {
   const box = document.getElementById('telegramBox');
   box.style.display = box.style.display === 'none' ? 'block' : 'none';
@@ -329,12 +375,22 @@ function renderAll() {
   document.getElementById('closedCountBtn').innerText = (STATE.closed_trades || []).length;
   const tgBtn = document.getElementById('tgBtn');
   if (tgBtn) {
-    if (STATE.telegram_configured) {
+    if (STATE.telegram_connected || STATE.telegram_configured) {
       tgBtn.style.background = '#10b981';
       tgBtn.innerText = '📱 Telegram: AKTİF';
     } else {
       tgBtn.style.background = '#0ea5e9';
       tgBtn.innerText = '📱 Telegram Bağla';
+    }
+  }
+  const mexcBtn = document.getElementById('mexcBtn');
+  if (mexcBtn) {
+    if (STATE.mexc_connected) {
+      mexcBtn.style.background = '#10b981';
+      mexcBtn.innerText = '🔑 MEXC: BAĞLI';
+    } else {
+      mexcBtn.style.background = '#f59e0b';
+      mexcBtn.innerText = '🔑 MEXC Bağla';
     }
   }
 
@@ -628,10 +684,39 @@ class BotRequestHandler(BaseHTTPRequestHandler):
                 open_cnt = len(BOT.open_positions)
             send_telegram_alert(
                 f"✅ <b>KriptoLevo Canlı Sunucu (Railway) Telegram Bildirimleri Aktif!</b>\n"
-                f"💰 Güncel Bakiye: <b>${bal:.2f}</b> | Açık İşlem: <b>{open_cnt}/5</b>\n"
+                f"💰 Güncel Bakiye: <b>{bal:.2f} USDT</b> | Açık İşlem: <b>{open_cnt}/5</b>\n"
                 f"Bundan sonra tüm yeni işlem açılışları ve TP1/TP2/Stop kapanışları anlık olarak buraya gelecek."
             )
             self._send_json({"ok": True, "telegram_configured": True})
+        elif parsed.path == "/api/mexc":
+            length = int(self.headers.get("Content-Length", 0) or 0)
+            raw = self.rfile.read(length).decode("utf-8", errors="ignore")
+            try:
+                payload = json.loads(raw)
+            except Exception:
+                payload = {}
+            api_key = str(payload.get("api_key", "")).strip()
+            api_secret = str(payload.get("api_secret", "")).strip()
+            if not api_key or not api_secret:
+                self._send_json({"ok": False, "error": "Access Key ve Secret Key gerekli"})
+                return
+            os.environ["MEXC_API_KEY"] = api_key
+            os.environ["MEXC_API_SECRET"] = api_secret
+            with BOT_LOCK:
+                BOT.connector.mexc_api_key = api_key
+                BOT.connector.mexc_api_secret = api_secret
+                check = BOT.connector.get_mexc_usdt_balance()
+                if not check.get("success"):
+                    self._send_json({"ok": False, "error": str(check.get("message", "MEXC API hatasi"))})
+                    return
+                data_obj = check.get("data") or {}
+                mexc_usdt = float(data_obj.get("equity", data_obj.get("availableBalance", 0.0)) or 0.0)
+                BOT.save_state()
+            send_telegram_alert(
+                f"🔑 <b>MEXC Vadeli İşlemler (Futures) API Bağlantısı Doğrulandı!</b>\n"
+                f"💼 MEXC Vadeli Cüzdan Bakiyesi: <b>{mexc_usdt:.2f} USDT</b>"
+            )
+            self._send_json({"ok": True, "mexc_connected": True, "mexc_usdt": mexc_usdt})
         elif parsed.path == "/webhook":
             length = int(self.headers.get("Content-Length", 0) or 0)
             raw = self.rfile.read(length).decode("utf-8", errors="ignore")
