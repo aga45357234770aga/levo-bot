@@ -201,7 +201,12 @@ class PaperTradingBot:
                     pos["tp1_hit"] = True
                     pos["stop_price"] = entry  # TP1 sonrası Giriş-Stop (Breakeven)!
                     pos["status_note"] = "TP1 (%75) Alındı • Stop Girişte"
-                    send_telegram_alert(f"✅ <b>TP1 (%75) Alındı:</b> {sym} ({direction})\nStop giriş fiyatına çekildi: {entry}")
+                    diff_init = self.balance - self.initial_balance
+                    send_telegram_alert(
+                        f"✅ <b>TP1 (%75) Alındı:</b> {sym} ({direction})\n"
+                        f"Kâr: <b>{tp1_pnl:+.2f} USDT</b> | Stop girişe çekildi: {entry}\n"
+                        f"💰 <b>Güncel Kasa: {self.balance:.2f} USDT</b> ({diff_init:+.2f} USDT)"
+                    )
 
             # TP2 (%25 Çıkış)
             if pos["tp1_hit"]:
@@ -219,9 +224,11 @@ class PaperTradingBot:
         for sym in to_close:
             closed_item = self.open_positions.pop(sym)
             self.closed_trades.insert(0, closed_item)
+            diff_init = self.balance - self.initial_balance
             send_telegram_alert(
                 f"🏁 <b>İşlem Kapandı:</b> {sym} ({closed_item['direction']})\n"
-                f"Neden: {closed_item['close_reason']} | Net PnL: <b>{closed_item['realized_pnl_usdt']:+.2f}$</b>"
+                f"Neden: {closed_item['close_reason']} | Net Kâr/Zarar: <b>{closed_item['realized_pnl_usdt']:+.2f} USDT</b>\n"
+                f"💰 <b>Güncel Kasa: {self.balance:.2f} USDT</b> (Toplam Fark: <b>{diff_init:+.2f} USDT</b>)"
             )
 
     def manual_close_position(self, symbol: str) -> Optional[Dict]:
@@ -245,6 +252,12 @@ class PaperTradingBot:
         closed = self.open_positions.pop(sym)
         self.closed_trades.insert(0, closed)
         self.save_state()
+        diff_init = self.balance - self.initial_balance
+        send_telegram_alert(
+            f"🖐️ <b>Manuel İşlem Kapatıldı:</b> {sym} ({closed['direction']})\n"
+            f"Çıkış Fiyatı: {cur_price} | Net Kâr/Zarar: <b>{closed['realized_pnl_usdt']:+.2f} USDT</b>\n"
+            f"💰 <b>Güncel Kasa: {self.balance:.2f} USDT</b> (Toplam Fark: <b>{diff_init:+.2f} USDT</b>)"
+        )
         return closed
 
     def run_cycle(self, scan_limit: int = 80) -> Dict:
