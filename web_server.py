@@ -49,7 +49,7 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>KriptoLevo Bot • Otomatik Al-Sat Paneli (Test Modu)</title>
+<title>Arjun Bot • Otomatik Al-Sat Paneli</title>
 <style>
   :root {
     --bg: #0b0f19; --card: #131a2a; --card2: #192236; --border: #25314d;
@@ -110,7 +110,7 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
 
 <div class="header">
   <div class="title-wrap">
-    <h1>🤖 KriptoLevo (@KriptoLevo) Otomatik Al-Sat Botu
+    <h1>🤖 Arjun Otomatik Al-Sat Botu
       <span class="badge badge-test">TEST MODU (SANAL BAKİYE)</span>
       <span id="runBadge" class="badge badge-run">ÇALIŞIYOR</span>
     </h1>
@@ -528,7 +528,7 @@ HTML_TRADE_DETAIL = r"""<!DOCTYPE html>
 </head>
 <body>
   <div class="top">
-    <h2 style="margin:0;">📊 __SYMBOL__ — Kripto Levent Strateji & TradingView Görünümü</h2>
+    <h2 style="margin:0;">📊 __SYMBOL__ — Arjun Bot Strateji & TradingView Görünümü</h2>
     <div>
       <a class="btn" href="__TV_LINK__" target="_blank">TradingView Tam Ekranda Aç ↗</a>
     </div>
