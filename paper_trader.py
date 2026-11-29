@@ -337,21 +337,24 @@ class PaperTradingBot:
                 risk_usdt = notional * stop_dist
                 fee_rate = self.get_fee_rate(sig["exchange"])
                 entry_fee = notional * fee_rate
-                self.balance -= entry_fee
                 mexc_sym = sym[:-4] + "_USDT"
                 mexc_vol = 1
                 if self.connector.mexc_api_key:
                     try:
+                        time.sleep(1.2)
                         mexc_vol = self.connector.calc_mexc_contract_vol(mexc_sym, notional, sig["last_price"])
-                        self.connector.submit_mexc_futures_order(
+                        order_res = self.connector.submit_mexc_futures_order(
                             mexc_sym,
                             sig["direction"],
                             vol=mexc_vol,
                             leverage=self.leverage,
                             stop_loss_price=stop,
                         )
+                        if not order_res.get("success"):
+                            continue
                     except Exception:
-                        pass
+                        continue
+                self.balance -= entry_fee
 
                 self.open_positions[sym] = {
                     "id": f"{sym}_{int(time.time())}",
