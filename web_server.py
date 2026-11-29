@@ -711,6 +711,11 @@ class BotRequestHandler(BaseHTTPRequestHandler):
                     return
                 data_obj = check.get("data") or {}
                 mexc_usdt = float(data_obj.get("equity", data_obj.get("availableBalance", 0.0)) or 0.0)
+                real_pos_resp = BOT.connector._mexc_private_request("GET", "/api/v1/private/position/open_positions")
+                real_syms = {p.get("symbol", "").replace("_", "") for p in (real_pos_resp.get("data") or [])}
+                for k in list(BOT.open_positions.keys()):
+                    if k not in real_syms:
+                        BOT.open_positions.pop(k, None)
                 if payload.get("reset_to_live"):
                     BOT.live_trading = True
                     BOT.connector.live_trading = True
