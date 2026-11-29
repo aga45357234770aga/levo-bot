@@ -51,49 +51,17 @@ class BinanceMEXCConnector:
             return json.loads(resp.read().decode("utf-8"))
 
     # =========================================================================
-    # 1. BİNANCE & MEXC EN YÜKSEK VOLATİLİTELİ 300 COİN TARAMASI
+    # 1. SADECE MEXC VADELİ İŞLEMLER (FUTURES) EN YÜKSEK VOLATİLİTELİ 300 COİN TARAMASI
     # =========================================================================
     def fetch_top_volatile_coins(self, top_n: int = 300, min_quote_vol_usdt: float = 500_000.0) -> List[Dict]:
         """
-        Binance ve MEXC borsalarındaki tüm USDT paritelerini çeker,
-        24 saatlik volatilite yüzdesini ((High - Low) / Low * 100 ve |PriceChangePct|) hesaplar,
-        iki borsayı birleştirip en yüksek volatiliteli ilk `top_n` (300) coini döndürür.
+        Sadece MEXC Vadeli İşlemler (Futures / Contract) borsasındaki tüm USDT paritelerini çeker,
+        24 saatlik volatilite yüzdesini ((High - Low) / Low * 100 ve |PriceChangePct|) hesaplar
+        ve en yüksek volatiliteli ilk `top_n` (300) MEXC coinini döndürür.
         """
         combined: Dict[str, Dict] = {}
 
-        # A) Binance Futures 24hr Tickers
-        try:
-            b_tickers = self._http_get(f"{self.BINANCE_FAPI}/fapi/v1/ticker/24hr", timeout=12)
-            for t in b_tickers:
-                sym = t.get("symbol", "")
-                if not sym.endswith("USDT") or "_" in sym:
-                    continue
-                high = float(t.get("highPrice", 0) or 0)
-                low = float(t.get("lowPrice", 0) or 0)
-                last = float(t.get("lastPrice", 0) or 0)
-                qvol = float(t.get("quoteVolume", 0) or 0)
-                chg_pct = float(t.get("priceChangePercent", 0) or 0)
-                if low <= 0 or last <= 0 or qvol < min_quote_vol_usdt:
-                    continue
-                range_vol_pct = ((high - low) / low) * 100.0
-                volatility_score = range_vol_pct * 0.7 + abs(chg_pct) * 0.3
-                combined[sym] = {
-                    "symbol": sym,
-                    "mexc_symbol": sym[:-4] + "_USDT",
-                    "exchange": "BINANCE",
-                    "sources": ["BINANCE"],
-                    "last_price": last,
-                    "high_24h": high,
-                    "low_24h": low,
-                    "change_24h_pct": round(chg_pct, 2),
-                    "range_volatility_pct": round(range_vol_pct, 2),
-                    "volatility_score": round(volatility_score, 2),
-                    "quote_volume_usdt": round(qvol, 2),
-                }
-        except Exception as e:
-            print(f"[Uyarı] Binance 24h ticker çekilemedi: {e}")
-
-        # B) MEXC Futures (Contract) & Spot 24hr Tickers
+        # MEXC Futures (Contract) 24hr Tickers
         try:
             m_resp = self._http_get(f"{self.MEXC_CONTRACT}/api/v1/contract/ticker", timeout=12)
             m_tickers = m_resp.get("data", []) if isinstance(m_resp, dict) else []
@@ -112,27 +80,20 @@ class BinanceMEXCConnector:
                 range_vol_pct = ((high - low) / low) * 100.0
                 volatility_score = range_vol_pct * 0.7 + abs(chg_pct) * 0.3
 
-                if norm_sym in combined:
-                    combined[norm_sym]["sources"].append("MEXC")
-                    combined[norm_sym]["mexc_price"] = last
-                    # En yüksek volatilite skorunu güncelle
-                    if volatility_score > combined[norm_sym]["volatility_score"]:
-                        combined[norm_sym]["volatility_score"] = round(volatility_score, 2)
-                        combined[norm_sym]["range_volatility_pct"] = round(range_vol_pct, 2)
-                else:
-                    combined[norm_sym] = {
-                        "symbol": norm_sym,
-                        "mexc_symbol": msym,
-                        "exchange": "MEXC",
-                        "sources": ["MEXC"],
-                        "last_price": last,
-                        "high_24h": high,
-                        "low_24h": low,
-                        "change_24h_pct": round(chg_pct, 2),
-                        "range_volatility_pct": round(range_vol_pct, 2),
-                        "volatility_score": round(volatility_score, 2),
-                        "quote_volume_usdt": round(qvol, 2),
-                    }
+                combined[norm_sym] = {
+                    "symbol": norm_sym,
+                    "mexc_symbol": msym,
+                    "exchange": "MEXC",
+                    "sources": ["MEXC"],
+                    "last_price": last,
+                    "mexc_price": last,
+                    "high_24h": high,
+                    "low_24h": low,
+                    "change_24h_pct": round(chg_pct, 2),
+                    "range_volatility_pct": round(range_vol_pct, 2),
+                    "volatility_score": round(volatility_score, 2),
+                    "quote_volume_usdt": round(qvol, 2),
+                }
         except Exception as e:
             print(f"[Uyarı] MEXC Contract ticker çekilemedi: {e}")
 

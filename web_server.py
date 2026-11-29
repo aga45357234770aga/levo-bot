@@ -360,7 +360,7 @@ async function closePosition(ev, symbol) {
 
 function renderAll() {
   if (!STATE) return;
-  document.getElementById('lastScan').innerText = 'Son Tarama: ' + (STATE.last_scan_time || '-') + ' | Binance & MEXC Canlı Akış (5 sn Fiyat Güncellemesi)';
+  document.getElementById('lastScan').innerText = 'Son Tarama: ' + (STATE.last_scan_time || '-') + ' | Sadece MEXC Vadeli İşlemler Canlı Akış (5 sn Fiyat Güncellemesi)';
   const openList = Object.values(STATE.open_positions || {});
   const unrealizedSum = openList.reduce((acc, p) => acc + Number(p.unrealized_pnl_usdt || 0), 0);
   const equity = Number(STATE.balance) + unrealizedSum;
@@ -619,7 +619,7 @@ class BotRequestHandler(BaseHTTPRequestHandler):
         elif parsed.path == "/trade":
             qs = urllib.parse.parse_qs(parsed.query)
             sym = qs.get("symbol", ["BTCUSDT"])[0].upper()
-            tv_sym = f"BINANCE:{sym}.P"
+            tv_sym = f"MEXC:{sym}.P"
             tv_link = f"https://tr.tradingview.com/chart/?symbol={urllib.parse.quote(tv_sym)}"
             html = (
                 HTML_TRADE_DETAIL
