@@ -77,6 +77,7 @@ class PaperTradingBot:
         self.closed_trades: List[Dict] = []
         self.signals_feed: List[Dict] = []
         self.webhook_alerts: List[Dict] = []
+        self.last_order_logs: List[str] = []
         self.load_state()
 
     def load_state(self):
@@ -97,9 +98,10 @@ class PaperTradingBot:
                 pass
 
     def save_state(self):
+        mexc_ok = bool(self.connector.mexc_api_key and self.connector.mexc_api_secret)
         data = {
-            "mode": "CANLI MOD (MEXC)" if self.live_trading else "TEST MODU (SANAL BAKİYE)",
-            "mexc_connected": bool(self.connector.mexc_api_key and self.connector.mexc_api_secret),
+            "mode": "CANLI MOD (MEXC)" if (self.live_trading or mexc_ok) else "TEST MODU (SANAL BAKİYE)",
+            "mexc_connected": mexc_ok,
             "telegram_connected": bool(os.environ.get("TELEGRAM_BOT_TOKEN") and os.environ.get("TELEGRAM_CHAT_ID")),
             "initial_balance": self.initial_balance,
             "balance": round(self.balance, 2),
@@ -109,6 +111,7 @@ class PaperTradingBot:
             "top_volatile_count": self.top_volatile_count,
             "is_running": self.is_running,
             "last_scan_time": self.last_scan_time,
+            "last_order_logs": self.last_order_logs[-15:],
             "volatile_300": self.volatile_300,
             "open_positions": self.open_positions,
             "closed_trades": self.closed_trades[-100:],
@@ -432,9 +435,14 @@ class PaperTradingBot:
                     continue
                 stop_dist = abs(cur_p - stop) / max(cur_p, 1e-12)
                 tp_dist = abs(tp1_p - cur_p) / max(cur_p, 1e-12)
-                if not (0.003 <= stop_dist <= 0.065):
+                if stop_dist < 0.005 or tp_dist < 0.025:
                     continue
-                if tp_dist < stop_dist * 0.9:
+                if stop_dist > 0.035:
+                    if tp_dist < 0.048:
+                        continue
+                    stop = round(cur_p * (0.97 if sig["direction"] == "LONG" else 1.03), 8)
+                    stop_dist = 0.03
+                elif tp_dist < stop_dist * 1.4:
                     continue
                 # Sabit kasa oranı: Kasanın %2'si marjin, 10x kaldıraç
                 margin = self.balance * (self.risk_per_trade_pct / 100.0)
@@ -457,9 +465,11 @@ class PaperTradingBot:
                         stop_loss_price=stop,
                         take_profit_price=sig["tp1"],
                     )
+                    self.last_order_logs.append(f"{now_tr_str()} | {mexc_sym} vol={mexc_vol} -> {order_res}")
                     if not order_res.get("success"):
                         continue
-                except Exception:
+                except Exception as ex:
+                    self.last_order_logs.append(f"{now_tr_str()} | {mexc_sym} EXC: {ex}")
                     continue
                 self.balance -= entry_fee
 

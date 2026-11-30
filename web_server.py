@@ -31,8 +31,8 @@ def background_scanner():
                 continue
             try:
                 if tick % 12 == 0:
-                    # Her 60 saniyede bir tam 300 coin taramasi
-                    BOT.run_cycle(scan_limit=60)
+                    # Her 60 saniyede bir genis volatilite taramasi (120 coin)
+                    BOT.run_cycle(scan_limit=120)
                 else:
                     # Her 5 saniyede bir MEXC canli pozisyon, bakiye ve fiyat guncellemesi
                     top300 = BOT.connector.fetch_top_volatile_coins(top_n=BOT.top_volatile_count)
@@ -649,7 +649,7 @@ class BotRequestHandler(BaseHTTPRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         if parsed.path == "/api/scan":
             with BOT_LOCK:
-                res = BOT.run_cycle(scan_limit=60)
+                res = BOT.run_cycle(scan_limit=120)
             self._send_json(res)
         elif parsed.path == "/api/toggle":
             with BOT_LOCK:

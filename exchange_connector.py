@@ -250,16 +250,20 @@ class BinanceMEXCConnector:
             side_code = 4 if direction.upper() == "LONG" else 2
         else:
             side_code = 1 if direction.upper() == "LONG" else 3
+        detail = self.get_contract_detail(mexc_symbol)
+        p_scale = detail.get("priceScale")
+        max_lev = int(detail.get("maxLeverage", leverage) or leverage)
+        eff_lev = min(leverage, max_lev)
         payload = {
             "symbol": mexc_symbol,
             "vol": int(max(1, vol)),
-            "leverage": leverage,
+            "leverage": eff_lev,
             "side": side_code,
             "type": 5,      # Market Order
             "openType": 1,  # Isolated Margin
         }
         if stop_loss_price and not is_close:
-            payload["stopLossPrice"] = stop_loss_price
+            payload["stopLossPrice"] = round(float(stop_loss_price), int(p_scale)) if p_scale is not None else stop_loss_price
         if take_profit_price and not is_close:
-            payload["takeProfitPrice"] = take_profit_price
+            payload["takeProfitPrice"] = round(float(take_profit_price), int(p_scale)) if p_scale is not None else take_profit_price
         return self._mexc_private_request("POST", "/api/v1/private/order/submit", payload)
