@@ -34,12 +34,11 @@ def background_scanner():
                     # Her 60 saniyede bir tam 300 coin taramasi
                     BOT.run_cycle(scan_limit=60)
                 else:
-                    # Her 5 saniyede bir acik pozisyonlarin canli fiyat & PnL guncellemesi
-                    if BOT.open_positions:
-                        top300 = BOT.connector.fetch_top_volatile_coins(top_n=BOT.top_volatile_count)
-                        price_map = {c["symbol"]: c["last_price"] for c in top300}
-                        BOT.update_open_positions(price_map)
-                        BOT.save_state()
+                    # Her 5 saniyede bir MEXC canli pozisyon, bakiye ve fiyat guncellemesi
+                    top300 = BOT.connector.fetch_top_volatile_coins(top_n=BOT.top_volatile_count)
+                    price_map = {c["symbol"]: c["last_price"] for c in top300}
+                    BOT.update_open_positions(price_map)
+                    BOT.save_state()
             except Exception as e:
                 print(f"[Arka Plan Tarama Hatası] {e}")
 
@@ -724,6 +723,7 @@ class BotRequestHandler(BaseHTTPRequestHandler):
                         BOT.balance = round(mexc_usdt, 2)
                     BOT.open_positions = {}
                     BOT.closed_trades = []
+                BOT.update_open_positions({})
                 BOT.save_state()
             send_telegram_alert(
                 f"🔑 <b>MEXC Vadeli İşlemler (Futures) API Bağlantısı Doğrulandı!</b>\n"

@@ -178,12 +178,53 @@ class PaperTradingBot:
                     for k in list(self.open_positions.keys()):
                         if k not in live_map:
                             self.open_positions.pop(k, None)
+                    for k, mp in live_map.items():
+                        ep = float(mp.get("openAvgPrice", 0.0) or 0.0)
+                        cp = float(price_map.get(k, ep) or ep)
+                        pdir = "LONG" if int(mp.get("positionType", 1)) == 1 else "SHORT"
+                        im_val = round(float(mp.get("im", 0.40) or 0.40), 2)
+                        lev_val = int(mp.get("leverage", 10) or 10)
+                        unr_val = round(float(mp.get("unRealizedPnl", 0.0) or 0.0), 2)
+                        vol_val = int(mp.get("holdVol", 1) or 1)
+                        if k not in self.open_positions:
+                            self.open_positions[k] = {
+                                "id": str(mp.get("positionId", f"{k}_{int(time.time())}")),
+                                "symbol": k,
+                                "mexc_vol": vol_val,
+                                "exchange": "MEXC",
+                                "direction": pdir,
+                                "grade": "A",
+                                "score_14": 11,
+                                "entry_price": ep,
+                                "current_price": cp,
+                                "stop_price": round(ep * (0.93 if pdir == "LONG" else 1.07), 6),
+                                "initial_stop": round(ep * (0.93 if pdir == "LONG" else 1.07), 6),
+                                "tp1": round(ep * (1.06 if pdir == "LONG" else 0.94), 6),
+                                "tp2": round(ep * (1.10 if pdir == "LONG" else 0.90), 6),
+                                "tp3": round(ep * (1.15 if pdir == "LONG" else 0.85), 6),
+                                "tp4": round(ep * (1.20 if pdir == "LONG" else 0.80), 6),
+                                "tp1_hit": False,
+                                "initial_notional": round(im_val * lev_val, 2),
+                                "remaining_notional": round(im_val * lev_val, 2),
+                                "leverage": lev_val,
+                                "margin_usdt": im_val,
+                                "margin_pct": round((im_val / max(self.balance, 1.0)) * 100.0, 2),
+                                "risk_usdt": im_val,
+                                "entry_fee_usdt": 0.001,
+                                "unrealized_pnl_usdt": unr_val,
+                                "realized_pnl_usdt": 0.0,
+                                "net_r": 1.4,
+                                "volatility_score": 20.0,
+                                "confluences": ["MEXC Canlı Pozisyon"],
+                                "fib_levels": {},
+                                "status_note": "Açık (MEXC Canlı)",
+                                "opened_at": now_tr_str(),
+                            }
                         else:
-                            mp = live_map[k]
-                            self.open_positions[k]["entry_price"] = float(mp.get("openAvgPrice", self.open_positions[k]["entry_price"]))
-                            self.open_positions[k]["mexc_vol"] = int(mp.get("holdVol", 1) or 1)
-                            self.open_positions[k]["margin_usdt"] = round(float(mp.get("im", self.open_positions[k]["margin_usdt"])), 2)
-                            self.open_positions[k]["unrealized_pnl_usdt"] = round(float(mp.get("unRealizedPnl", 0.0)), 2)
+                            self.open_positions[k]["entry_price"] = ep
+                            self.open_positions[k]["mexc_vol"] = vol_val
+                            self.open_positions[k]["margin_usdt"] = im_val
+                            self.open_positions[k]["unrealized_pnl_usdt"] = unr_val
                 h_resp = self.connector._mexc_private_request("GET", "/api/v1/private/position/list/history_positions", {"page_num": 1, "page_size": 30})
                 if h_resp.get("success") and isinstance(h_resp.get("data"), list):
                     known_ids = {str(c.get("id")) for c in self.closed_trades}
