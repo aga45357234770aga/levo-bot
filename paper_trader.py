@@ -417,9 +417,9 @@ class PaperTradingBot:
                     continue
                 if sig["grade"] not in ("A", "B"):
                     continue
-                if sig["status"] not in ("ACTIVE", "WAITING_ENTRY"):
+                if sig["status"] != "ACTIVE":
                     continue
-                if sig["net_r"] < 0.8:
+                if sig["net_r"] < 1.1:
                     continue
 
                 entry = sig["entry_price"]
@@ -430,8 +430,11 @@ class PaperTradingBot:
                     continue
                 if sig["direction"] == "SHORT" and not (tp1_p < cur_p < stop):
                     continue
-                stop_dist = abs(entry - stop) / max(entry, 1e-12)
-                if stop_dist <= 0.001:
+                stop_dist = abs(cur_p - stop) / max(cur_p, 1e-12)
+                tp_dist = abs(tp1_p - cur_p) / max(cur_p, 1e-12)
+                if not (0.003 <= stop_dist <= 0.065):
+                    continue
+                if tp_dist < stop_dist * 0.9:
                     continue
                 # Sabit kasa oranı: Kasanın %2'si marjin, 10x kaldıraç
                 margin = self.balance * (self.risk_per_trade_pct / 100.0)
