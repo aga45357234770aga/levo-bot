@@ -51,8 +51,8 @@ class PaperTradingBot:
     def __init__(
         self,
         initial_balance: float = 20.02,
-        max_positions: int = 5,
-        risk_per_trade_pct: float = 2.0,
+        max_positions: int = 6,
+        risk_per_trade_pct: float = 3.0,
         leverage: int = 10,
         top_volatile_count: int = 300,
     ):
@@ -78,6 +78,7 @@ class PaperTradingBot:
         self.signals_feed: List[Dict] = []
         self.webhook_alerts: List[Dict] = []
         self.last_order_logs: List[str] = []
+        self.pending_orders: List[Dict] = []
         self.load_state()
 
     def load_state(self):
@@ -112,6 +113,7 @@ class PaperTradingBot:
             "is_running": self.is_running,
             "last_scan_time": self.last_scan_time,
             "last_order_logs": self.last_order_logs[-15:],
+            "pending_orders": self.pending_orders[-20:],
             "volatile_300": self.volatile_300,
             "open_positions": self.open_positions,
             "closed_trades": self.closed_trades[-100:],
@@ -382,12 +384,136 @@ class PaperTradingBot:
         )
         return closed
 
+    def _register_opened_position(self, sig: Dict, stop: float, stop_dist: float, margin: float, notional: float, entry_fee: float, mexc_vol: int, manual: bool = False):
+        sym = sig["symbol"]
+        entry = sig.get("last_price", sig["entry_price"])
+        risk_usdt = notional * stop_dist
+        self.balance -= entry_fee
+        self.open_positions[sym] = {
+            "id": f"{sym}_{int(time.time())}",
+            "symbol": sym,
+            "mexc_vol": mexc_vol,
+            "exchange": sig["exchange"],
+            "direction": sig["direction"],
+            "grade": sig["grade"],
+            "score_14": sig["score_14"],
+            "entry_price": entry,
+            "current_price": sig["last_price"],
+            "stop_price": stop,
+            "initial_stop": stop,
+            "tp1": sig["tp1"],
+            "tp2": sig["tp2"],
+            "tp3": sig["tp3"],
+            "tp4": sig["tp4"],
+            "tp1_hit": False,
+            "initial_notional": round(notional, 2),
+            "remaining_notional": round(notional, 2),
+            "leverage": self.leverage,
+            "margin_usdt": round(margin, 2),
+            "margin_pct": round((margin / max(self.balance, 1e-12)) * 100.0, 2),
+            "risk_usdt": round(risk_usdt, 2),
+            "entry_fee_usdt": round(entry_fee, 4),
+            "unrealized_pnl_usdt": round(-entry_fee, 2),
+            "realized_pnl_usdt": round(-entry_fee, 2),
+            "net_r": sig["net_r"],
+            "volatility_score": sig["volatility_score"],
+            "confluences": sig["confluences"],
+            "fib_levels": sig["fib_levels"],
+            "status_note": "Manuel Açıldı (MEXC Canlı)" if manual else "Açık (TP1 %75 Bekleniyor)",
+            "opened_at": now_tr_str(),
+        }
+        tag = "🖐️ <b>Arayüzden İşlem Açıldı:</b>" if manual else "🚀 <b>Yeni Otomatik İşlem:</b>"
+        send_telegram_alert(
+            f"{tag} {sym} ({sig['direction']} • {self.leverage}x)\n"
+            f"Marjin: ${margin:.2f} (%{self.risk_per_trade_pct:.0f}) | Giriş: {entry} | Stop: {stop} | TP1: {sig['tp1']} | Derece: {sig['grade']} ({sig['score_14']}/14)"
+        )
+
+    def _execute_or_queue_entry(self, sig: Dict, stop: float, stop_dist: float, manual: bool = False) -> Dict:
+        sym = sig["symbol"]
+        margin = self.balance * (self.risk_per_trade_pct / 100.0)
+        notional = margin * self.leverage
+        fee_rate = self.get_fee_rate(sig["exchange"])
+        entry_fee = notional * fee_rate
+        mexc_sym = sym[:-4] + "_USDT"
+        if not self.connector.mexc_api_key:
+            return {"ok": False, "error": "MEXC API bağlı değil"}
+        try:
+            mexc_vol = self.connector.calc_mexc_contract_vol(mexc_sym, notional, sig["last_price"])
+            order_res = self.connector.submit_mexc_futures_order(
+                mexc_sym,
+                sig["direction"],
+                vol=mexc_vol,
+                leverage=self.leverage,
+                stop_loss_price=stop,
+                take_profit_price=sig["tp1"],
+            )
+            self.last_order_logs.append(f"{now_tr_str()} | {mexc_sym} vol={mexc_vol} -> {order_res}")
+            if order_res.get("success"):
+                self._register_opened_position(sig, stop, stop_dist, margin, notional, entry_fee, mexc_vol, manual=manual)
+                self.save_state()
+                return {"ok": True, "status": "OPENED", "symbol": sym}
+            if order_res.get("code") in (11444, 8950):
+                if not any(q["symbol"] == sym for q in self.pending_orders):
+                    q_item = {
+                        "qid": f"{sym}_{int(time.time()*1000)}",
+                        "symbol": sym,
+                        "mexc_symbol": mexc_sym,
+                        "direction": sig["direction"],
+                        "vol": mexc_vol,
+                        "leverage": self.leverage,
+                        "stop": stop,
+                        "tp1": sig["tp1"],
+                        "stop_dist": stop_dist,
+                        "margin": margin,
+                        "notional": notional,
+                        "entry_fee": entry_fee,
+                        "manual": manual,
+                        "sig": sig,
+                        "created_at": time.time(),
+                    }
+                    self.pending_orders.append(q_item)
+                    self.save_state()
+                return {"ok": True, "status": "QUEUED", "symbol": sym}
+            return {"ok": False, "error": str(order_res.get("message", order_res))}
+        except Exception as ex:
+            self.last_order_logs.append(f"{now_tr_str()} | {mexc_sym} EXC: {ex}")
+            return {"ok": False, "error": str(ex)}
+
+    def manual_open_position(self, symbol: str) -> Dict:
+        sym = symbol.upper().strip()
+        if sym in self.open_positions:
+            return {"ok": False, "error": f"{sym} zaten açık işlemlerde mevcut."}
+        sig = next((s for s in self.signals_feed if s["symbol"] == sym), None)
+        if not sig:
+            coin = next((c for c in self.volatile_300 if c["symbol"] == sym), None)
+            if coin:
+                sig = self._analyze_single_coin(coin)
+        if not sig:
+            return {"ok": False, "error": f"{sym} için aktif sinyal verisi bulunamadı."}
+        cur_p = sig["last_price"]
+        stop = sig["stop_price"]
+        tp1_p = sig["tp1"]
+        if sig["direction"] == "LONG":
+            if stop >= cur_p or (cur_p - stop) / max(cur_p, 1e-12) > 0.04:
+                stop = round(cur_p * 0.97, 8)
+            if tp1_p <= cur_p:
+                sig = dict(sig)
+                sig["tp1"] = round(cur_p * 1.054, 8)
+        else:
+            if stop <= cur_p or (stop - cur_p) / max(cur_p, 1e-12) > 0.04:
+                stop = round(cur_p * 1.03, 8)
+            if tp1_p >= cur_p:
+                sig = dict(sig)
+                sig["tp1"] = round(cur_p * 0.946, 8)
+        stop_dist = abs(cur_p - stop) / max(cur_p, 1e-12)
+        return self._execute_or_queue_entry(sig, stop, stop_dist, manual=True)
+
     def run_cycle(self, scan_limit: int = 80) -> Dict:
         """
-        1) Binance + MEXC'den en yüksek volatiliteli 300 coini çeker
+        1) MEXC'den en yüksek volatiliteli 300 coini çeker
         2) Açık pozisyonların güncel fiyatlarını ve TP1/TP2/Stop durumlarını günceller
         3) İlk `scan_limit` yüksek volatiliteli coin üzerinde paralel Kripto Levent strateji taraması yapar
-        4) Aynı anda max 5 açık pozisyon sınırını koruyarak uygun A/B derece sinyalleri test işlemine alır
+        4) Aynı anda max 6 açık pozisyon sınırını koruyarak uygun A/B derece sinyalleri işleme alır
         """
         top300 = self.connector.fetch_top_volatile_coins(top_n=self.top_volatile_count)
         self.volatile_300 = top300
@@ -395,6 +521,10 @@ class PaperTradingBot:
 
         # Açık pozisyonları güncelle
         self.update_open_positions(price_map)
+
+        # Süresi geçen (>45 sn) bekleyen kuyruk emirlerini temizle
+        now_ts = time.time()
+        self.pending_orders = [q for q in self.pending_orders if now_ts - q.get("created_at", 0) < 45]
 
         signals: List[Dict] = []
         candidates = top300[:scan_limit]
@@ -410,10 +540,10 @@ class PaperTradingBot:
         signals.sort(key=lambda x: (grade_rank.get(x["grade"], 2), -x["score_14"], -x["volatility_score"]))
         self.signals_feed = signals
 
-        # Yeni Test İşlemi Aç (Aynı anda max 5 pozisyon!)
+        # Yeni Canlı İşlem Aç (Aynı anda max 6 pozisyon, %3 kasa, 10x kaldıraç!)
         if self.is_running:
             for sig in signals:
-                if len(self.open_positions) >= self.max_positions:
+                if len(self.open_positions) + len(self.pending_orders) >= self.max_positions:
                     break
                 sym = sig["symbol"]
                 if sym in self.open_positions:
@@ -425,7 +555,6 @@ class PaperTradingBot:
                 if sig["net_r"] < 1.1:
                     continue
 
-                entry = sig["entry_price"]
                 stop = sig["stop_price"]
                 cur_p = sig["last_price"]
                 tp1_p = sig["tp1"]
@@ -444,72 +573,8 @@ class PaperTradingBot:
                     stop_dist = 0.03
                 elif tp_dist < stop_dist * 1.4:
                     continue
-                # Sabit kasa oranı: Kasanın %2'si marjin, 10x kaldıraç
-                margin = self.balance * (self.risk_per_trade_pct / 100.0)
-                notional = margin * self.leverage
-                risk_usdt = notional * stop_dist
-                fee_rate = self.get_fee_rate(sig["exchange"])
-                entry_fee = notional * fee_rate
-                mexc_sym = sym[:-4] + "_USDT"
-                mexc_vol = 1
-                if not self.connector.mexc_api_key:
-                    break
-                try:
-                    time.sleep(1.2)
-                    mexc_vol = self.connector.calc_mexc_contract_vol(mexc_sym, notional, sig["last_price"])
-                    order_res = self.connector.submit_mexc_futures_order(
-                        mexc_sym,
-                        sig["direction"],
-                        vol=mexc_vol,
-                        leverage=self.leverage,
-                        stop_loss_price=stop,
-                        take_profit_price=sig["tp1"],
-                    )
-                    self.last_order_logs.append(f"{now_tr_str()} | {mexc_sym} vol={mexc_vol} -> {order_res}")
-                    if not order_res.get("success"):
-                        continue
-                except Exception as ex:
-                    self.last_order_logs.append(f"{now_tr_str()} | {mexc_sym} EXC: {ex}")
-                    continue
-                self.balance -= entry_fee
-
-                self.open_positions[sym] = {
-                    "id": f"{sym}_{int(time.time())}",
-                    "symbol": sym,
-                    "mexc_vol": mexc_vol,
-                    "exchange": sig["exchange"],
-                    "direction": sig["direction"],
-                    "grade": sig["grade"],
-                    "score_14": sig["score_14"],
-                    "entry_price": entry,
-                    "current_price": sig["last_price"],
-                    "stop_price": stop,
-                    "initial_stop": stop,
-                    "tp1": sig["tp1"],
-                    "tp2": sig["tp2"],
-                    "tp3": sig["tp3"],
-                    "tp4": sig["tp4"],
-                    "tp1_hit": False,
-                    "initial_notional": round(notional, 2),
-                    "remaining_notional": round(notional, 2),
-                    "leverage": self.leverage,
-                    "margin_usdt": round(margin, 2),
-                    "margin_pct": round((margin / max(self.balance, 1e-12)) * 100.0, 2),
-                    "risk_usdt": round(risk_usdt, 2),
-                    "entry_fee_usdt": round(entry_fee, 4),
-                    "unrealized_pnl_usdt": round(-entry_fee, 2),
-                    "realized_pnl_usdt": round(-entry_fee, 2),
-                    "net_r": sig["net_r"],
-                    "volatility_score": sig["volatility_score"],
-                    "confluences": sig["confluences"],
-                    "fib_levels": sig["fib_levels"],
-                    "status_note": "Açık (TP1 %75 Bekleniyor)",
-                    "opened_at": now_tr_str(),
-                }
-                send_telegram_alert(
-                    f"🚀 <b>Yeni İşlem:</b> {sym} ({sig['direction']} • {self.leverage}x)\n"
-                    f"Marjin: ${margin:.2f} | Giriş: {entry} | Stop: {stop} | TP1: {sig['tp1']} | Derece: {sig['grade']} ({sig['score_14']}/14)"
-                )
+                time.sleep(0.8)
+                self._execute_or_queue_entry(sig, stop, stop_dist, manual=False)
 
         self.last_scan_time = now_tr_str()
         self.save_state()

@@ -159,8 +159,8 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
   </div>
   <div class="kpi">
     <div class="label">Açık Pozisyonlar</div>
-    <div class="val" id="kpiOpen">0 / 5</div>
-    <div class="sub">Aynı anda maksimum 5 işlem</div>
+    <div class="val" id="kpiOpen">0 / 6</div>
+    <div class="sub">Maksimum 6 işlem • %3 Kasa • 10x</div>
   </div>
   <div class="kpi">
     <div class="label">Volatilite Havuzu</div>
@@ -207,7 +207,7 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
   <div id="tab-signals" style="overflow-x:auto;">
     <table>
       <thead>
-        <tr><th>Parite</th><th>Borsa</th><th>Yön</th><th>Durum</th><th>Derece</th><th>Fiyat</th><th>Giriş (Fib 0.5)</th><th>Stop</th><th>TP1</th><th>Net R</th><th>Volatilite</th></tr>
+        <tr><th>Parite</th><th>Borsa</th><th>Yön</th><th>Durum</th><th>Derece</th><th>Fiyat</th><th>Giriş (Fib 0.5)</th><th>Stop</th><th>TP1</th><th>Net R</th><th>Volatilite</th><th>İşlem</th></tr>
       </thead>
       <tbody id="signalsBody"></tbody>
     </table>
@@ -357,6 +357,30 @@ async function closePosition(ev, symbol) {
   await fetchState();
 }
 
+async function manualOpenPosition(ev, symbol) {
+  ev.stopPropagation();
+  const btn = ev.currentTarget;
+  const oldTxt = btn.innerText;
+  btn.disabled = true;
+  btn.innerText = '⏳ Giriliyor...';
+  try {
+    const res = await fetch('/api/open?symbol=' + encodeURIComponent(symbol), { method: 'POST' });
+    const data = await res.json();
+    if (data.ok) {
+      btn.innerText = '✅ Açıldı!';
+      await fetchState();
+    } else {
+      alert('❌ İşlem açılamadı: ' + (data.error || 'Bilinmeyen hata'));
+      btn.disabled = false;
+      btn.innerText = oldTxt;
+    }
+  } catch (err) {
+    alert('❌ Bağlantı hatası: ' + err);
+    btn.disabled = false;
+    btn.innerText = oldTxt;
+  }
+}
+
 function renderAll() {
   if (!STATE) return;
   document.getElementById('lastScan').innerText = 'Son Tarama: ' + (STATE.last_scan_time || '-') + ' | Sadece MEXC Vadeli İşlemler Canlı Akış (5 sn Fiyat Güncellemesi)';
@@ -438,8 +462,14 @@ function renderTables() {
   const q = (document.getElementById('searchBox').value || '').toUpperCase().trim();
 
   // Signals
+  const openMap = STATE.open_positions || {};
   const sigs = (STATE.signals_feed || []).filter(s => !q || s.symbol.includes(q));
-  document.getElementById('signalsBody').innerHTML = sigs.map(s => `
+  document.getElementById('signalsBody').innerHTML = sigs.map(s => {
+    const isAlreadyOpen = Boolean(openMap[s.symbol]);
+    const actBtn = isAlreadyOpen
+      ? `<span class="pill long">✅ Açık</span>`
+      : `<button class="btn-success" style="padding:5px 10px;font-size:12px;" onclick="manualOpenPosition(event, '${s.symbol}')">🚀 İşleme Gir</button>`;
+    return `
     <tr class="clickable" onclick="openTradeTab('${s.symbol}')">
       <td><strong>${s.symbol}</strong> ↗</td>
       <td>${s.exchange}</td>
@@ -452,8 +482,9 @@ function renderTables() {
       <td>${s.tp1}</td>
       <td>${s.net_r}R</td>
       <td>${s.volatility_score}%</td>
+      <td>${actBtn}</td>
     </tr>
-  `).join('');
+  `}).join('');
 
   // Top 300 Volatile
   const v300 = (STATE.volatile_300 || []).filter(c => !q || c.symbol.includes(q));
@@ -528,7 +559,8 @@ HTML_TRADE_DETAIL = r"""<!DOCTYPE html>
 <body>
   <div class="top">
     <h2 style="margin:0;">📊 __SYMBOL__ — Arjun Bot Strateji & TradingView Görünümü</h2>
-    <div>
+    <div style="display:flex; gap:10px; align-items:center;">
+      <button id="detailOpenBtn" class="btn" style="background:#10b981; border:none; cursor:pointer;" onclick="openFromDetail()">🚀 İşleme Gir (%3 • 10x)</button>
       <a class="btn" href="__TV_LINK__" target="_blank">TradingView Tam Ekranda Aç ↗</a>
     </div>
   </div>
@@ -542,6 +574,26 @@ HTML_TRADE_DETAIL = r"""<!DOCTYPE html>
 <script src="https://s3.tradingview.com/tv.js"></script>
 <script>
 const SYM = "__SYMBOL__";
+async function openFromDetail() {
+  const btn = document.getElementById('detailOpenBtn');
+  btn.disabled = true;
+  btn.innerText = '⏳ MEXC Emri Gönderiliyor...';
+  try {
+    const res = await fetch('/api/open?symbol=' + encodeURIComponent(SYM), { method: 'POST' });
+    const data = await res.json();
+    if (data.ok) {
+      btn.innerText = '✅ İşlem Açıldı!';
+    } else {
+      alert('❌ Hata: ' + (data.error || 'İşlem açılamadı'));
+      btn.disabled = false;
+      btn.innerText = '🚀 İşleme Gir (%3 • 10x)';
+    }
+  } catch (e) {
+    alert('❌ Bağlantı hatası: ' + e);
+    btn.disabled = false;
+    btn.innerText = '🚀 İşleme Gir (%3 • 10x)';
+  }
+}
 new TradingView.widget({
   "autosize": true,
   "symbol": "__TV_SYMBOL__",
@@ -642,6 +694,12 @@ class BotRequestHandler(BaseHTTPRequestHandler):
                 sig = next((s for s in BOT.signals_feed if s["symbol"] == sym), None)
                 coin = next((c for c in BOT.volatile_300 if c["symbol"] == sym), None)
             self._send_json({"position": pos, "signal": sig, "coin": coin})
+        elif parsed.path == "/api/pending_orders":
+            with BOT_LOCK:
+                now_ts = time.time()
+                BOT.pending_orders = [q for q in BOT.pending_orders if now_ts - q.get("created_at", 0) < 45]
+                items = list(BOT.pending_orders)
+            self._send_json({"orders": items})
         else:
             self.send_error(404)
 
@@ -651,6 +709,49 @@ class BotRequestHandler(BaseHTTPRequestHandler):
             with BOT_LOCK:
                 res = BOT.run_cycle(scan_limit=120)
             self._send_json(res)
+        elif parsed.path == "/api/open":
+            qs = urllib.parse.parse_qs(parsed.query)
+            sym = qs.get("symbol", [""])[0].upper()
+            with BOT_LOCK:
+                res = BOT.manual_open_position(sym)
+            if res.get("ok") and res.get("status") == "QUEUED":
+                for _ in range(12):
+                    time.sleep(0.5)
+                    with BOT_LOCK:
+                        if sym in BOT.open_positions:
+                            res = {"ok": True, "status": "OPENED", "symbol": sym}
+                            break
+                        if not any(q["symbol"] == sym for q in BOT.pending_orders):
+                            break
+            self._send_json(res)
+        elif parsed.path == "/api/order_done":
+            length = int(self.headers.get("Content-Length", 0) or 0)
+            raw = self.rfile.read(length).decode("utf-8", errors="ignore")
+            try:
+                payload = json.loads(raw)
+            except Exception:
+                payload = {}
+            qid = payload.get("qid")
+            success = bool(payload.get("success"))
+            err_msg = str(payload.get("error", ""))
+            with BOT_LOCK:
+                matched = next((q for q in BOT.pending_orders if q.get("qid") == qid), None)
+                BOT.pending_orders = [q for q in BOT.pending_orders if q.get("qid") != qid]
+                if matched:
+                    BOT.last_order_logs.append(f"{now_tr_str()} | BRIDGE {matched['mexc_symbol']} -> ok={success} {err_msg}")
+                    if success and matched["symbol"] not in BOT.open_positions:
+                        BOT._register_opened_position(
+                            matched["sig"],
+                            matched["stop"],
+                            matched["stop_dist"],
+                            matched["margin"],
+                            matched["notional"],
+                            matched["entry_fee"],
+                            matched["vol"],
+                            manual=matched.get("manual", False),
+                        )
+                    BOT.save_state()
+            self._send_json({"ok": True})
         elif parsed.path == "/api/toggle":
             with BOT_LOCK:
                 BOT.is_running = not BOT.is_running
