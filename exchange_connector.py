@@ -40,15 +40,25 @@ class BinanceMEXCConnector:
         self.mexc_api_secret = mexc_api_secret
         self.use_futures = use_futures
         self.live_trading = live_trading
+        self._mexc_time_offset_ms = 0
+        self._mexc_time_synced_at = 0.0
 
     @staticmethod
-    def _http_get(url: str, headers: Optional[dict] = None, timeout: int = 10):
+    def _http_get(url: str, headers: Optional[dict] = None, timeout: int = 10, retries: int = 3):
         req_headers = {"User-Agent": "Mozilla/5.0"}
         if headers:
             req_headers.update(headers)
-        req = urllib.request.Request(url, headers=req_headers)
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+        last_err = None
+        for attempt in range(max(1, retries)):
+            try:
+                req = urllib.request.Request(url, headers=req_headers)
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                    return json.loads(resp.read().decode("utf-8"))
+            except Exception as e:
+                last_err = e
+                if attempt + 1 < retries:
+                    time.sleep(0.35 * (attempt + 1))
+        raise last_err
 
     # =========================================================================
     # 1. SADECE MEXC VADELİ İŞLEMLER (FUTURES) EN YÜKSEK VOLATİLİTELİ 300 COİN TARAMASI
@@ -177,10 +187,24 @@ class BinanceMEXCConnector:
             hashlib.sha256,
         ).hexdigest()
 
-    def _mexc_private_request(self, method: str, path: str, params: Optional[dict] = None) -> Dict:
+    def _sync_mexc_time_offset(self, force: bool = False) -> None:
+        now = time.time()
+        if not force and self._mexc_time_synced_at > 0 and (now - self._mexc_time_synced_at) < 300:
+            return
+        try:
+            ping = self._http_get(f"{self.MEXC_CONTRACT}/api/v1/contract/ping", timeout=5, retries=2)
+            srv_ms = int(ping.get("data", 0) or 0)
+            if srv_ms > 0:
+                self._mexc_time_offset_ms = srv_ms - int(time.time() * 1000)
+                self._mexc_time_synced_at = time.time()
+        except Exception:
+            pass
+
+    def _mexc_private_request(self, method: str, path: str, params: Optional[dict] = None, _retry: bool = True) -> Dict:
         if not self.mexc_api_key or not self.mexc_api_secret:
             return {"success": False, "message": "MEXC_API_KEY veya MEXC_API_SECRET tanimli degil."}
-        req_time = str(int(time.time() * 1000))
+        self._sync_mexc_time_offset(force=False)
+        req_time = str(int(time.time() * 1000) + self._mexc_time_offset_ms)
         params = params or {}
         if method == "GET":
             sorted_qs = "&".join(f"{k}={urllib.parse.quote(str(v))}" for k, v in sorted(params.items()))
@@ -203,12 +227,20 @@ class BinanceMEXCConnector:
         req = urllib.request.Request(url, data=body, method=method, headers=headers)
         try:
             with urllib.request.urlopen(req, timeout=10) as resp:
-                return json.loads(resp.read().decode("utf-8"))
+                res = json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as e:
             err_body = e.read().decode("utf-8", errors="ignore")
-            return {"success": False, "code": e.code, "message": err_body}
+            try:
+                res = json.loads(err_body)
+            except Exception:
+                res = {"success": False, "code": e.code, "message": err_body}
         except Exception as e:
             return {"success": False, "message": str(e)}
+
+        if _retry and isinstance(res, dict) and res.get("code") == 513:
+            self._sync_mexc_time_offset(force=True)
+            return self._mexc_private_request(method, path, params, _retry=False)
+        return res
 
     def get_mexc_usdt_balance(self) -> Dict:
         """MEXC Vadeli (Futures) hesabindaki USDT bakiyesini ve API baglantisini test eder."""
