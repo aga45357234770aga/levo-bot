@@ -70,6 +70,8 @@ class BinanceMEXCConnector:
                 if not msym.endswith("_USDT"):
                     continue
                 norm_sym = msym.replace("_", "")
+                if "STOCK" in norm_sym:
+                    continue
                 high = float(t.get("high24Price", 0) or 0)
                 low = float(t.get("lower24Price", 0) or 0)
                 last = float(t.get("lastPrice", 0) or 0)
