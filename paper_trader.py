@@ -439,6 +439,28 @@ class PaperTradingBot:
             return {"ok": False, "error": "MEXC API bağlı değil"}
         try:
             mexc_vol = self.connector.calc_mexc_contract_vol(mexc_sym, notional, sig["last_price"])
+            if os.environ.get("RAILWAY_ENVIRONMENT") or os.environ.get("RAILWAY_PROJECT_ID"):
+                # Railway yabanci IP'den dogrudan emir atip MEXC risk kontrolunu tetiklemesin; dogrudan Turkiye koprusune iletsin
+                if not any(q["symbol"] == sym for q in self.pending_orders):
+                    self.pending_orders.append({
+                        "qid": f"{sym}_{int(time.time()*1000)}",
+                        "symbol": sym,
+                        "mexc_symbol": mexc_sym,
+                        "direction": sig["direction"],
+                        "vol": mexc_vol,
+                        "leverage": self.leverage,
+                        "stop": stop,
+                        "tp1": sig["tp1"],
+                        "stop_dist": stop_dist,
+                        "margin": margin,
+                        "notional": notional,
+                        "entry_fee": entry_fee,
+                        "manual": manual,
+                        "sig": sig,
+                        "created_at": time.time(),
+                    })
+                    self.save_state()
+                return {"ok": True, "status": "QUEUED", "symbol": sym}
             order_res = self.connector.submit_mexc_futures_order(
                 mexc_sym,
                 sig["direction"],
