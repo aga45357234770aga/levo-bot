@@ -52,7 +52,7 @@ class PaperTradingBot:
         self,
         initial_balance: float = 20.02,
         max_positions: int = 6,
-        risk_per_trade_pct: float = 3.0,
+        risk_per_trade_pct: float = 5.0,
         leverage: int = 10,
         top_volatile_count: int = 300,
     ):
@@ -562,7 +562,7 @@ class PaperTradingBot:
         signals.sort(key=lambda x: (grade_rank.get(x["grade"], 2), -x["score_14"], -x["volatility_score"]))
         self.signals_feed = signals
 
-        # Yeni Canlı İşlem Aç (Aynı anda max 6 pozisyon, %3 kasa, 10x kaldıraç!)
+        # Yeni Canlı İşlem Aç (Aynı anda max 6 pozisyon, %5 kasa, 10x kaldıraç!)
         if self.is_running:
             for sig in signals:
                 if len(self.open_positions) + len(self.pending_orders) >= self.max_positions:

@@ -160,7 +160,7 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
   <div class="kpi">
     <div class="label">Açık Pozisyonlar</div>
     <div class="val" id="kpiOpen">0 / 6</div>
-    <div class="sub">Maksimum 6 işlem • %3 Kasa • 10x</div>
+    <div class="sub">Maksimum 6 işlem • %5 Kasa • 10x</div>
   </div>
   <div class="kpi">
     <div class="label">Volatilite Havuzu</div>
@@ -570,7 +570,7 @@ HTML_TRADE_DETAIL = r"""<!DOCTYPE html>
   <div class="top">
     <h2 style="margin:0;">📊 __SYMBOL__ — Arjun Bot Strateji & TradingView Görünümü</h2>
     <div style="display:flex; gap:10px; align-items:center;">
-      <button id="detailOpenBtn" class="btn" style="background:#10b981; border:none; cursor:pointer;" onclick="openFromDetail()">🚀 İşleme Gir (%3 • 10x)</button>
+      <button id="detailOpenBtn" class="btn" style="background:#10b981; border:none; cursor:pointer;" onclick="openFromDetail()">🚀 İşleme Gir (%5 • 10x)</button>
       <a class="btn" href="__TV_LINK__" target="_blank">TradingView Tam Ekranda Aç ↗</a>
     </div>
   </div>
@@ -596,12 +596,12 @@ async function openFromDetail() {
     } else {
       alert('❌ Hata: ' + (data.error || 'İşlem açılamadı'));
       btn.disabled = false;
-      btn.innerText = '🚀 İşleme Gir (%3 • 10x)';
+      btn.innerText = '🚀 İşleme Gir (%5 • 10x)';
     }
   } catch (e) {
     alert('❌ Bağlantı hatası: ' + e);
     btn.disabled = false;
-    btn.innerText = '🚀 İşleme Gir (%3 • 10x)';
+    btn.innerText = '🚀 İşleme Gir (%5 • 10x)';
   }
 }
 new TradingView.widget({
