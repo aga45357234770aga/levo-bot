@@ -177,6 +177,11 @@ class PaperTradingBot:
                     unr = float(bd.get("unrealized", 0.0) or 0.0)
                     if eq > 0:
                         self.balance = round(eq - unr, 2)
+                s_resp = self.connector._mexc_private_request("GET", "/api/v1/private/stoporder/open_orders")
+                live_stops = {}
+                if s_resp.get("success") and isinstance(s_resp.get("data"), list):
+                    for sd in s_resp["data"]:
+                        live_stops[sd.get("symbol", "").replace("_", "")] = sd
                 p_resp = self.connector._mexc_private_request("GET", "/api/v1/private/position/open_positions")
                 if p_resp.get("success") and isinstance(p_resp.get("data"), list):
                     live_map = {item.get("symbol", "").replace("_", ""): item for item in p_resp["data"]}
@@ -191,6 +196,11 @@ class PaperTradingBot:
                         lev_val = int(mp.get("leverage", 10) or 10)
                         unr_val = round(float(mp.get("unRealizedPnl", 0.0) or 0.0), 2)
                         vol_val = int(mp.get("holdVol", 1) or 1)
+                        sd = live_stops.get(k, {})
+                        live_sl = float(sd.get("stopLossPrice", 0.0) or 0.0)
+                        live_tp = float(sd.get("takeProfitPrice", 0.0) or 0.0)
+                        tp30 = round(ep * (1.0 + 0.30 / lev_val) if pdir == "LONG" else ep * (1.0 - 0.30 / lev_val), 6)
+                        sl_fallback = round(ep * (0.93 if pdir == "LONG" else 1.07), 6)
                         if k not in self.open_positions:
                             self.open_positions[k] = {
                                 "id": str(mp.get("positionId", f"{k}_{int(time.time())}")),
@@ -202,12 +212,12 @@ class PaperTradingBot:
                                 "score_14": 11,
                                 "entry_price": ep,
                                 "current_price": cp,
-                                "stop_price": round(ep * (0.93 if pdir == "LONG" else 1.07), 6),
-                                "initial_stop": round(ep * (0.93 if pdir == "LONG" else 1.07), 6),
-                                "tp1": round(ep * (1.06 if pdir == "LONG" else 0.94), 6),
-                                "tp2": round(ep * (1.10 if pdir == "LONG" else 0.90), 6),
-                                "tp3": round(ep * (1.15 if pdir == "LONG" else 0.85), 6),
-                                "tp4": round(ep * (1.20 if pdir == "LONG" else 0.80), 6),
+                                "stop_price": live_sl if live_sl > 0 else sl_fallback,
+                                "initial_stop": live_sl if live_sl > 0 else sl_fallback,
+                                "tp1": live_tp if live_tp > 0 else tp30,
+                                "tp2": live_tp if live_tp > 0 else tp30,
+                                "tp3": live_tp if live_tp > 0 else tp30,
+                                "tp4": live_tp if live_tp > 0 else tp30,
                                 "tp1_hit": False,
                                 "initial_notional": round(im_val * lev_val, 2),
                                 "remaining_notional": round(im_val * lev_val, 2),
@@ -222,7 +232,7 @@ class PaperTradingBot:
                                 "volatility_score": 20.0,
                                 "confluences": ["MEXC Canlı Pozisyon"],
                                 "fib_levels": {},
-                                "status_note": "Açık (MEXC Canlı)",
+                                "status_note": "Açık (%30 Kâr Al • KL Stop)",
                                 "opened_at": now_tr_str(),
                             }
                         else:
@@ -230,6 +240,12 @@ class PaperTradingBot:
                             self.open_positions[k]["mexc_vol"] = vol_val
                             self.open_positions[k]["margin_usdt"] = im_val
                             self.open_positions[k]["unrealized_pnl_usdt"] = unr_val
+                            if live_sl > 0:
+                                self.open_positions[k]["stop_price"] = live_sl
+                            if live_tp > 0:
+                                self.open_positions[k]["tp1"] = live_tp
+                                self.open_positions[k]["tp2"] = live_tp
+                            self.open_positions[k]["status_note"] = "Açık (%30 Kâr Al • KL Stop)"
                 h_resp = self.connector._mexc_private_request("GET", "/api/v1/private/position/list/history_positions", {"page_num": 1, "page_size": 30})
                 if h_resp.get("success") and isinstance(h_resp.get("data"), list):
                     known_ids = {str(c.get("id")) for c in self.closed_trades}
@@ -290,38 +306,17 @@ class PaperTradingBot:
                 to_close.append(sym)
                 continue
 
-            # TP1 (%75 Çıkış + Giriş-Stop)
-            if not pos["tp1_hit"]:
-                hit_tp1 = (cur_price >= pos["tp1"]) if direction == "LONG" else (cur_price <= pos["tp1"])
-                if hit_tp1:
-                    close_notional = pos["initial_notional"] * 0.75
-                    tp1_fee = close_notional * fee_rate
-                    tp1_pnl = (close_notional * (abs(pos["tp1"] - entry) / entry)) - tp1_fee
-                    self.balance += tp1_pnl
-                    pos["realized_pnl_usdt"] = round(pos.get("realized_pnl_usdt", 0.0) + tp1_pnl, 2)
-                    pos["remaining_notional"] = round(pos["initial_notional"] * 0.25, 2)
-                    pos["tp1_hit"] = True
-                    pos["stop_price"] = entry  # TP1 sonrası Giriş-Stop (Breakeven)!
-                    pos["status_note"] = "TP1 (%75) Alındı • Stop Girişte"
-                    diff_init = self.balance - self.initial_balance
-                    send_telegram_alert(
-                        f"✅ <b>TP1 (%75) Alındı:</b> {sym} ({direction})\n"
-                        f"Kâr: <b>{tp1_pnl:+.2f} USDT</b> | Stop girişe çekildi: {entry}\n"
-                        f"💰 <b>Güncel Kasa: {self.balance:.2f} USDT</b> ({diff_init:+.2f} USDT)"
-                    )
-
-            # TP2 (%25 Çıkış)
-            if pos["tp1_hit"]:
-                hit_tp2 = (cur_price >= pos["tp2"]) if direction == "LONG" else (cur_price <= pos["tp2"])
-                if hit_tp2:
-                    tp2_fee = pos["remaining_notional"] * fee_rate
-                    tp2_pnl = (pos["remaining_notional"] * (abs(pos["tp2"] - entry) / entry)) - tp2_fee
-                    self.balance += tp2_pnl
-                    pos["realized_pnl_usdt"] = round(pos.get("realized_pnl_usdt", 0.0) + tp2_pnl, 2)
-                    pos["exit_price"] = cur_price
-                    pos["close_reason"] = "TP2_TARGET"
-                    pos["closed_at"] = now_tr_str()
-                    to_close.append(sym)
+            # %30 Kâr Al -> Pozisyonun %100'ünü kapat
+            hit_tp = (cur_price >= pos["tp1"]) if direction == "LONG" else (cur_price <= pos["tp1"])
+            if hit_tp:
+                tp_fee = pos["remaining_notional"] * fee_rate
+                tp_pnl = (pos["remaining_notional"] * (abs(pos["tp1"] - entry) / entry)) - tp_fee
+                self.balance += tp_pnl
+                pos["realized_pnl_usdt"] = round(pos.get("realized_pnl_usdt", 0.0) + tp_pnl, 2)
+                pos["exit_price"] = cur_price
+                pos["close_reason"] = "KAR_AL_%30"
+                pos["closed_at"] = now_tr_str()
+                to_close.append(sym)
 
         for sym in to_close:
             closed_item = self.open_positions.pop(sym)
@@ -419,13 +414,13 @@ class PaperTradingBot:
             "volatility_score": sig["volatility_score"],
             "confluences": sig["confluences"],
             "fib_levels": sig["fib_levels"],
-            "status_note": "Manuel Açıldı (MEXC Canlı)" if manual else "Açık (TP1 %75 Bekleniyor)",
+            "status_note": "Açık (%30 Kâr Al • KL Stop)" if manual else "Açık (%30 Kâr Al • KL Stop)",
             "opened_at": now_tr_str(),
         }
         tag = "🖐️ <b>Arayüzden İşlem Açıldı:</b>" if manual else "🚀 <b>Yeni Otomatik İşlem:</b>"
         send_telegram_alert(
             f"{tag} {sym} ({sig['direction']} • {self.leverage}x)\n"
-            f"Marjin: ${margin:.2f} (%{self.risk_per_trade_pct:.0f}) | Giriş: {entry} | Stop: {stop} | TP1: {sig['tp1']} | Derece: {sig['grade']} ({sig['score_14']}/14)"
+            f"Marjin: ${margin:.2f} (%{self.risk_per_trade_pct:.0f}) | Giriş: {entry} | KL Stop: {stop} | Kâr Al (%30 ROI): {sig['tp1']} | Derece: {sig['grade']} ({sig['score_14']}/14)"
         )
 
     def _execute_or_queue_entry(self, sig: Dict, stop: float, stop_dist: float, manual: bool = False) -> Dict:
@@ -514,19 +509,22 @@ class PaperTradingBot:
             return {"ok": False, "error": f"{sym} için aktif sinyal verisi bulunamadı."}
         cur_p = sig["last_price"]
         stop = sig["stop_price"]
-        tp1_p = sig["tp1"]
+        sig = dict(sig)
+        # Zarar Durdur: Kripto Levent stratejisi (sadece yon tersse veya likidite sınırını aşarsa koru)
         if sig["direction"] == "LONG":
-            if stop >= cur_p or (cur_p - stop) / max(cur_p, 1e-12) > 0.04:
+            if stop >= cur_p:
                 stop = round(cur_p * 0.97, 8)
-            if tp1_p <= cur_p:
-                sig = dict(sig)
-                sig["tp1"] = round(cur_p * 1.054, 8)
+            elif (cur_p - stop) / max(cur_p, 1e-12) > (0.85 / max(self.leverage, 1)):
+                stop = round(cur_p * (1.0 - 0.85 / max(self.leverage, 1)), 8)
+            tp_30 = round(cur_p * (1.0 + 0.30 / max(self.leverage, 1)), 8)
         else:
-            if stop <= cur_p or (stop - cur_p) / max(cur_p, 1e-12) > 0.04:
+            if stop <= cur_p:
                 stop = round(cur_p * 1.03, 8)
-            if tp1_p >= cur_p:
-                sig = dict(sig)
-                sig["tp1"] = round(cur_p * 0.946, 8)
+            elif (stop - cur_p) / max(cur_p, 1e-12) > (0.85 / max(self.leverage, 1)):
+                stop = round(cur_p * (1.0 + 0.85 / max(self.leverage, 1)), 8)
+            tp_30 = round(cur_p * (1.0 - 0.30 / max(self.leverage, 1)), 8)
+        sig["tp1"] = tp_30
+        sig["tp2"] = tp_30
         stop_dist = abs(cur_p - stop) / max(cur_p, 1e-12)
         return self._execute_or_queue_entry(sig, stop, stop_dist, manual=True)
 
@@ -579,24 +577,25 @@ class PaperTradingBot:
 
                 stop = sig["stop_price"]
                 cur_p = sig["last_price"]
-                tp1_p = sig["tp1"]
-                if sig["direction"] == "LONG" and not (stop < cur_p < tp1_p):
+                if sig["direction"] == "LONG" and stop >= cur_p:
                     continue
-                if sig["direction"] == "SHORT" and not (tp1_p < cur_p < stop):
+                if sig["direction"] == "SHORT" and stop <= cur_p:
                     continue
                 stop_dist = abs(cur_p - stop) / max(cur_p, 1e-12)
-                tp_dist = abs(tp1_p - cur_p) / max(cur_p, 1e-12)
-                if stop_dist < 0.005 or tp_dist < 0.025:
+                if stop_dist < 0.002:
                     continue
-                if stop_dist > 0.035:
-                    if tp_dist < 0.048:
-                        continue
-                    stop = round(cur_p * (0.97 if sig["direction"] == "LONG" else 1.03), 8)
-                    stop_dist = 0.03
-                elif tp_dist < stop_dist * 1.4:
-                    continue
+                # 10x izole likidite sınırını (~%9) aşan stoplarda borsa reddetmesin diye max %8.5 koruma
+                max_stop_dist = 0.85 / max(self.leverage, 1)
+                if stop_dist > max_stop_dist:
+                    stop = round(cur_p * (1.0 - max_stop_dist if sig["direction"] == "LONG" else 1.0 + max_stop_dist), 8)
+                    stop_dist = max_stop_dist
+                # Kâr Al: +%30 ROI (kaldıraçlı marjin kârı %30'a ulaştığı an %100 çıkış)
+                sig_exec = dict(sig)
+                tp_30 = round(cur_p * (1.0 + 0.30 / max(self.leverage, 1) if sig["direction"] == "LONG" else 1.0 - 0.30 / max(self.leverage, 1)), 8)
+                sig_exec["tp1"] = tp_30
+                sig_exec["tp2"] = tp_30
                 time.sleep(0.8)
-                self._execute_or_queue_entry(sig, stop, stop_dist, manual=False)
+                self._execute_or_queue_entry(sig_exec, stop, stop_dist, manual=False)
 
         self.last_scan_time = now_tr_str()
         self.save_state()

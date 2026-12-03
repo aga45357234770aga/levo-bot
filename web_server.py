@@ -113,7 +113,7 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
       <span id="modeBadge" class="badge badge-run">🟢 CANLI MOD (MEXC VADELİ)</span>
       <span id="runBadge" class="badge badge-run">ÇALIŞIYOR</span>
     </h1>
-    <div class="hint" id="lastScan">Son Tarama: Yükleniyor... | Strateji: Özel Fibonacci (1.8x) + Mavi Kutular + OB/FVG + 14 Koşul Tablosu</div>
+    <div class="hint" id="lastScan">Son Tarama: Yükleniyor... | Strateji: Kripto Levent (Stop/Giriş) + %30 ROI Kâr Al (Tam Kapanış)</div>
   </div>
   <div class="actions">
     <button class="btn-primary" id="mexcBtn" style="background:#f59e0b;" onclick="toggleMexcBox()">🔑 MEXC Bağla</button>
@@ -177,15 +177,15 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
 <div class="section">
   <div class="section-head">
     <h2>🔥 Açık Pozisyonlar (Detay ve TradingView Grafiği İçin Satıra Tıklayın ↗)</h2>
-    <span class="hint">TP1'de %75 kâr alınır ve Stop otomatik giriş fiyatına (Breakeven) çekilir</span>
+    <span class="hint">Zarar Durdur (SL) Kripto Levent stratejisine göre, Kâr Al ise +%30 ROI'de %100 kapanış olarak uygulanır</span>
   </div>
   <div style="overflow-x:auto;">
     <table>
       <thead>
         <tr>
           <th>Parite</th><th>Borsa</th><th>Yön</th><th>Kaldıraç</th><th>Marjin ($ / %)</th><th>Büyüklük ($)</th><th>Derece</th><th>Giriş</th>
-          <th>Anlık Fiyat</th><th>Stop (SL)</th><th>TP1 (%75)</th><th>TP2 (%25)</th>
-          <th>Anlık Kâr/Zarar</th><th>Durum</th><th>İşlem</th>
+          <th>Anlık Fiyat</th><th>Stop (KL)</th><th>Kâr Al (%30)</th>
+          <th>Anlık Kâr/Zarar (ROI)</th><th>Durum</th><th>İşlem</th>
         </tr>
       </thead>
       <tbody id="openBody"></tbody>
@@ -207,7 +207,7 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
   <div id="tab-signals" style="overflow-x:auto;">
     <table>
       <thead>
-        <tr><th>Parite</th><th>Borsa</th><th>Yön</th><th>Durum</th><th>Derece</th><th>Fiyat</th><th>Giriş (Fib 0.5)</th><th>Stop</th><th>TP1</th><th>Net R</th><th>Volatilite</th><th>İşlem</th></tr>
+        <tr><th>Parite</th><th>Borsa</th><th>Yön</th><th>Durum</th><th>Derece</th><th>Fiyat</th><th>Giriş (Fib 0.5)</th><th>Stop (KL)</th><th>Kâr Al (%30)</th><th>Net R</th><th>Volatilite</th><th>İşlem</th></tr>
       </thead>
       <tbody id="signalsBody"></tbody>
     </table>
@@ -434,6 +434,9 @@ function renderAll() {
     const mUsd = Number(p.margin_usdt || 0);
     const mPct = p.margin_pct !== undefined ? Number(p.margin_pct) : ((mUsd / Math.max(Number(STATE.balance || 100), 1)) * 100);
     const notional = Number(p.initial_notional || (mUsd * lev));
+    const pnlUsd = Number(p.unrealized_pnl_usdt || 0);
+    const roiPct = mUsd > 0 ? (pnlUsd / mUsd) * 100 : 0;
+    const tp30 = p.tp1 || (p.entry_price ? (p.direction === 'LONG' ? p.entry_price * (1 + 0.30 / lev) : p.entry_price * (1 - 0.30 / lev)) : '-');
     return `
     <tr class="clickable" onclick="openTradeTab('${p.symbol}')">
       <td><strong>${p.symbol}</strong> ↗</td>
@@ -445,14 +448,13 @@ function renderAll() {
       <td><span class="pill grade-${p.grade}">${p.grade} (${p.score_14}/14)</span></td>
       <td>${p.entry_price}</td>
       <td>${p.current_price}</td>
-      <td>${p.stop_price}</td>
-      <td>${p.tp1}</td>
-      <td>${p.tp2}</td>
-      <td class="${p.unrealized_pnl_usdt>=0?'pos':'neg'}">${p.unrealized_pnl_usdt>=0?'+':''}$${p.unrealized_pnl_usdt}</td>
+      <td style="color:#ef4444;">${p.stop_price}</td>
+      <td style="color:#10b981;">${tp30}</td>
+      <td class="${pnlUsd>=0?'pos':'neg'}">${pnlUsd>=0?'+':''}$${pnlUsd.toFixed(2)} <span style="font-size:11px;opacity:.85;">(${roiPct>=0?'+':''}${roiPct.toFixed(1)}%)</span></td>
       <td>${p.status_note}</td>
       <td><button class="btn-danger" style="padding:5px 10px;font-size:12px;" onclick="closePosition(event, '${p.symbol}')">❌ Kapat</button></td>
     </tr>
-  `}).join('') : '<tr><td colspan="15" style="color:#8b9bb4;text-align:center;">Şu anda açık pozisyon yok.</td></tr>';
+  `}).join('') : '<tr><td colspan="14" style="color:#8b9bb4;text-align:center;">Şu anda açık pozisyon yok.</td></tr>';
 
   renderTables();
 }
@@ -463,12 +465,14 @@ function renderTables() {
 
   // Signals
   const openMap = STATE.open_positions || {};
+  const levDef = Number(STATE.leverage || 10);
   const sigs = (STATE.signals_feed || []).filter(s => !q || s.symbol.includes(q));
   document.getElementById('signalsBody').innerHTML = sigs.map(s => {
     const isAlreadyOpen = Boolean(openMap[s.symbol]);
     const actBtn = isAlreadyOpen
       ? `<span class="pill long">✅ Açık</span>`
       : `<button class="btn-success" style="padding:5px 10px;font-size:12px;" onclick="manualOpenPosition(event, '${s.symbol}')">🚀 İşleme Gir</button>`;
+    const tp30Sig = s.last_price ? Number((Number(s.last_price) * (s.direction === 'LONG' ? (1 + 0.30 / levDef) : (1 - 0.30 / levDef))).toPrecision(6)) : s.tp1;
     return `
     <tr class="clickable" onclick="openTradeTab('${s.symbol}')">
       <td><strong>${s.symbol}</strong> ↗</td>
@@ -478,8 +482,8 @@ function renderTables() {
       <td><span class="pill grade-${s.grade}">${s.grade} (${s.score_14}/14)</span></td>
       <td>${s.last_price}</td>
       <td>${s.entry_price}</td>
-      <td>${s.stop_price}</td>
-      <td>${s.tp1}</td>
+      <td style="color:#ef4444;">${s.stop_price}</td>
+      <td style="color:#10b981;">${tp30Sig}</td>
       <td>${s.net_r}R</td>
       <td>${s.volatility_score}%</td>
       <td>${actBtn}</td>
@@ -615,19 +619,20 @@ fetch('/api/trade?symbol=' + encodeURIComponent(SYM)).then(r => r.json()).then(d
     box.innerHTML = '<p>Bu parite için aktif sinyal bulunamadı.</p>';
     return;
   }
+  const levDet = Number(pos.leverage || 10);
+  const tp30Det = d.position ? (pos.tp1 || '-') : (pos.last_price ? Number((Number(pos.last_price) * (pos.direction === 'LONG' ? (1 + 0.30 / levDet) : (1 - 0.30 / levDet))).toPrecision(6)) : (pos.tp1 || '-'));
   const fibs = pos.fib_levels ? Object.entries(pos.fib_levels).map(([k,v]) => `<div class="row"><span class="lbl">${k}</span><strong>${v}</strong></div>`).join('') : '';
   const confs = (pos.confluences || []).map(c => `<span class="tag">${c}</span>`).join('') || '<span class="lbl">Yok</span>';
   box.innerHTML = `
     <h3 style="margin-top:0;">${SYM} (${pos.direction || '-'})</h3>
     <div class="row"><span class="lbl">Borsa</span><strong>${pos.exchange || coin.exchange || 'BINANCE'}</strong></div>
-    <div class="row"><span class="lbl">Kaldıraç</span><strong>${pos.leverage || 10}x</strong></div>
+    <div class="row"><span class="lbl">Kaldıraç</span><strong>${levDet}x</strong></div>
     <div class="row"><span class="lbl">Marjin ($ / %)</span><strong>$${Number(pos.margin_usdt || 0).toFixed(2)} (%${Number(pos.margin_pct || 0).toFixed(1)})</strong></div>
     <div class="row"><span class="lbl">İşlem Büyüklüğü</span><strong>$${Number(pos.initial_notional || 0).toFixed(2)}</strong></div>
     <div class="row"><span class="lbl">14 Koşul Tablosu</span><strong>${pos.grade || '-'} (${pos.score_14 || 0}/14)</strong></div>
     <div class="row"><span class="lbl">Giriş Fiyatı</span><strong>${pos.entry_price || coin.last_price || '-'}</strong></div>
-    <div class="row"><span class="lbl">Stop-Loss</span><strong style="color:#ef4444;">${pos.stop_price || '-'}</strong></div>
-    <div class="row"><span class="lbl">TP1 (%75 Çıkış + Giriş-Stop)</span><strong style="color:#10b981;">${pos.tp1 || '-'}</strong></div>
-    <div class="row"><span class="lbl">TP2 (%25 Çıkış)</span><strong style="color:#10b981;">${pos.tp2 || '-'}</strong></div>
+    <div class="row"><span class="lbl">Stop-Loss (Kripto Levent)</span><strong style="color:#ef4444;">${pos.stop_price || '-'}</strong></div>
+    <div class="row"><span class="lbl">Kâr Al (%30 ROI — Tam Kapanış)</span><strong style="color:#10b981;">${tp30Det}</strong></div>
     <div class="row"><span class="lbl">Net R Oranı</span><strong>${pos.net_r || '-'}R</strong></div>
     <div class="row"><span class="lbl">24s Volatilite Skoru</span><strong>${coin.volatility_score || pos.volatility_score || '-'}%</strong></div>
     <div class="row"><span class="lbl">Durum</span><strong>${pos.status_note || pos.status || 'İzleniyor'}</strong></div>
