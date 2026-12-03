@@ -329,9 +329,15 @@ function openTradeTab(symbol) {
 }
 
 async function fetchState() {
-  const res = await fetch('/api/state');
-  STATE = await res.json();
-  renderAll();
+  try {
+    const res = await fetch('/api/state?t=' + Date.now(), { cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    STATE = await res.json();
+    renderAll();
+  } catch (err) {
+    const ls = document.getElementById('lastScan');
+    if (ls && !STATE) ls.innerText = 'Bağlantı yenileniyor... (' + err.message + ')';
+  }
 }
 
 async function triggerScan() {
@@ -685,11 +691,11 @@ class BotRequestHandler(BaseHTTPRequestHandler):
             )
             self._send_html(html)
         elif parsed.path == "/api/state":
-            with BOT_LOCK:
-                if os.path.exists(STATE_FILE):
-                    with open(STATE_FILE, "r", encoding="utf-8") as f:
-                        self._send_json(json.load(f))
-                else:
+            if os.path.exists(STATE_FILE):
+                with open(STATE_FILE, "r", encoding="utf-8") as f:
+                    self._send_json(json.load(f))
+            else:
+                with BOT_LOCK:
                     self._send_json({"balance": BOT.balance, "open_positions": {}, "volatile_300": [], "signals_feed": []})
         elif parsed.path == "/api/trade":
             qs = urllib.parse.parse_qs(parsed.query)

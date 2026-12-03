@@ -120,8 +120,10 @@ class PaperTradingBot:
             "signals_feed": self.signals_feed[:60],
             "webhook_alerts": self.webhook_alerts[:30],
         }
-        with open(STATE_FILE, "w", encoding="utf-8") as f:
+        tmp_file = STATE_FILE + ".tmp"
+        with open(tmp_file, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=2)
+        os.replace(tmp_file, STATE_FILE)
 
     def _analyze_single_coin(self, coin_info: Dict, timeframe: str = "15m", htf: str = "1h") -> Optional[Dict]:
         sym = coin_info["symbol"]
