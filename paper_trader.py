@@ -435,7 +435,12 @@ class PaperTradingBot:
         if not self.connector.mexc_api_key:
             return {"ok": False, "error": "MEXC API bağlı değil"}
         try:
-            mexc_vol = self.connector.calc_mexc_contract_vol(mexc_sym, notional, sig["last_price"])
+            mexc_vol, actual_notional = self.connector.calc_mexc_order_sizing(mexc_sym, notional, sig["last_price"])
+            if actual_notional > max(notional * 1.8, 1e-9):
+                actual_margin = actual_notional / max(self.leverage, 1)
+                msg = f"{sym} min kontrat marjini (~${actual_margin:.2f}), %{self.risk_per_trade_pct:.0f} hedefin (${margin:.2f}) çok üzerinde olduğu için pas geçildi."
+                self.last_order_logs.append(f"{now_tr_str()} | SKIP {mexc_sym} -> {msg}")
+                return {"ok": False, "error": msg}
             if os.environ.get("RAILWAY_ENVIRONMENT") or os.environ.get("RAILWAY_PROJECT_ID"):
                 # Railway yabanci IP'den dogrudan emir atip MEXC risk kontrolunu tetiklemesin; dogrudan Turkiye koprusune iletsin
                 if not any(q["symbol"] == sym for q in self.pending_orders):

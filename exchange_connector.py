@@ -253,14 +253,20 @@ class BinanceMEXCConnector:
         except Exception:
             return {}
 
-    def calc_mexc_contract_vol(self, mexc_symbol: str, notional_usdt: float, price: float) -> int:
+    def calc_mexc_order_sizing(self, mexc_symbol: str, notional_usdt: float, price: float) -> Tuple[int, float]:
+        """Kontrat adedi (vol) ve gerçekleşecek pozisyon büyüklüğünü ($ notional) döndürür."""
         detail = self.get_contract_detail(mexc_symbol)
         c_size = float(detail.get("contractSize", 1.0) or 1.0)
         min_vol = int(detail.get("minVol", 1) or 1)
         if price <= 0 or c_size <= 0:
-            return min_vol
+            return min_vol, 0.0
         raw_vol = int(round(notional_usdt / (price * c_size)))
-        return max(min_vol, raw_vol)
+        vol = max(min_vol, raw_vol)
+        return vol, vol * price * c_size
+
+    def calc_mexc_contract_vol(self, mexc_symbol: str, notional_usdt: float, price: float) -> int:
+        vol, _ = self.calc_mexc_order_sizing(mexc_symbol, notional_usdt, price)
+        return vol
 
     def submit_mexc_futures_order(
         self,
