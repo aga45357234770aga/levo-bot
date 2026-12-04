@@ -167,7 +167,7 @@ class PaperTradingBot:
 
     @staticmethod
     def get_fee_rate(exchange: str) -> float:
-        return EXCHANGE_TAKER_FEES.get((exchange or "BINANCE").upper(), 0.0005)
+        return EXCHANGE_TAKER_FEES.get((exchange or "MEXC").upper(), 0.0002)
 
     def update_open_positions(self, price_map: Dict[str, float]):
         if self.connector.mexc_api_key:

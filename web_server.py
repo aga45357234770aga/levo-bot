@@ -165,7 +165,7 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
   <div class="kpi">
     <div class="label">Volatilite Havuzu</div>
     <div class="val" id="kpiVol300">300 Coin</div>
-    <div class="sub">Binance + MEXC En Yüksek Volatilite</div>
+    <div class="sub">Sadece MEXC Vadeli En Yüksek Volatilite</div>
   </div>
   <div class="kpi">
     <div class="label">Strateji Sinyalleri</div>
@@ -631,7 +631,7 @@ fetch('/api/trade?symbol=' + encodeURIComponent(SYM)).then(r => r.json()).then(d
   const confs = (pos.confluences || []).map(c => `<span class="tag">${c}</span>`).join('') || '<span class="lbl">Yok</span>';
   box.innerHTML = `
     <h3 style="margin-top:0;">${SYM} (${pos.direction || '-'})</h3>
-    <div class="row"><span class="lbl">Borsa</span><strong>${pos.exchange || coin.exchange || 'BINANCE'}</strong></div>
+    <div class="row"><span class="lbl">Borsa</span><strong>${pos.exchange || coin.exchange || 'MEXC'}</strong></div>
     <div class="row"><span class="lbl">Kaldıraç</span><strong>${levDet}x</strong></div>
     <div class="row"><span class="lbl">Marjin ($ / %)</span><strong>$${Number(pos.margin_usdt || 0).toFixed(2)} (%${Number(pos.margin_pct || 0).toFixed(1)})</strong></div>
     <div class="row"><span class="lbl">İşlem Büyüklüğü</span><strong>$${Number(pos.initial_notional || 0).toFixed(2)}</strong></div>
