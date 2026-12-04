@@ -512,9 +512,9 @@ class KriptoLevoStrategyEngine:
             if not (is_star_body and has_long_mid_wick):
                 continue
 
-            win10 = candles[max(0, end_idx - 10):end_idx + 1]
-            hi10 = max(x.high for x in win10)
-            lo10 = min(x.low for x in win10)
+            win_ext = candles[max(0, end_idx - 40):end_idx + 1]
+            hi_ext = max(x.high for x in win_ext)
+            lo_ext = min(x.low for x in win_ext)
 
             direction: Optional[str] = None
             stop_price = 0.0
@@ -523,20 +523,20 @@ class KriptoLevoStrategyEngine:
                 c1.is_bearish and c1.body >= 0.9 * avg_body
                 and c3.is_bullish and c3.body >= 0.8 * avg_body
                 and c3.close >= (c1.open + c1.close) / 2.0
-                and min(c1.low, c2.low) <= lo10 * 1.002
+                and c2.low <= lo_ext * 1.0005 and c2.low < c1.low and c2.low < c3.low
             ):
                 direction = "LONG"
-                stop_price = min(c1.low, c2.low, c3.low) * 0.9985
-                label = "Sabah Yıldızı (Uzun Orta Fitil)"
+                stop_price = c2.low * 0.9985
+                label = "Sabah Yıldızı (En Dip • Uzun Fitil)"
             elif (
                 c1.is_bullish and c1.body >= 0.9 * avg_body
                 and c3.is_bearish and c3.body >= 0.8 * avg_body
                 and c3.close <= (c1.open + c1.close) / 2.0
-                and max(c1.high, c2.high) >= hi10 * 0.998
+                and c2.high >= hi_ext * 0.9995 and c2.high > c1.high and c2.high > c3.high
             ):
                 direction = "SHORT"
-                stop_price = max(c1.high, c2.high, c3.high) * 1.0015
-                label = "Akşam Yıldızı (Uzun Orta Fitil)"
+                stop_price = c2.high * 1.0015
+                label = "Akşam Yıldızı (En Tepe • Uzun Fitil)"
 
             if not direction:
                 continue
