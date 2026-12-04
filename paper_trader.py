@@ -132,7 +132,9 @@ class PaperTradingBot:
             if len(candles) < 65:
                 return None
             htf_candles = self.connector.fetch_klines(coin_info, interval=htf, limit=80)
-            plan = self.engine.build_fib_plan(sym, timeframe, candles, htf_candles)
+            plan = self.engine.detect_star_reversal(sym, timeframe, candles)
+            if not plan:
+                plan = self.engine.build_fib_plan(sym, timeframe, candles, htf_candles)
             if not plan:
                 return None
             last_price = candles[-1].close
@@ -562,9 +564,9 @@ class PaperTradingBot:
                 if res:
                     signals.append(res)
 
-        # Derece (A önce) ve Net R + Volatiliteye göre sırala
+        # Derece (A önce), Sabah/Akşam Yıldızı önceliği ve skor + volatiliteye göre sırala
         grade_rank = {"A": 0, "B": 1, "C": 2}
-        signals.sort(key=lambda x: (grade_rank.get(x["grade"], 2), -x["score_14"], -x["volatility_score"]))
+        signals.sort(key=lambda x: (0 if "Yıldızı" in x.get("entry_method", "") else 1, grade_rank.get(x["grade"], 2), -x["score_14"], -x["volatility_score"]))
         self.signals_feed = signals
 
         # Yeni Canlı İşlem Aç (Aynı anda max 6 pozisyon, %5 kasa, 10x kaldıraç!)

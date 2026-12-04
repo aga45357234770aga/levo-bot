@@ -484,7 +484,7 @@ function renderTables() {
       <td><strong>${s.symbol}</strong> ↗</td>
       <td>${s.exchange}</td>
       <td><span class="pill ${s.direction==='LONG'?'long':'short'}">${s.direction}</span></td>
-      <td>${s.status}</td>
+      <td>${s.status}<br><span style="font-size:10px;color:#8b9bb4;">${s.entry_method || ''}</span></td>
       <td><span class="pill grade-${s.grade}">${s.grade} (${s.score_14}/14)</span></td>
       <td>${s.last_price}</td>
       <td>${s.entry_price}</td>

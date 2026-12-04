@@ -480,6 +480,106 @@ class KriptoLevoStrategyEngine:
         return boxes[-4:]
 
     # =========================================================================
+    # 4A. SABAH / AKŞAM YILDIZI (UZUN ORTA FİTİLLİ DÖNÜŞ FORMASYONU)
+    # =========================================================================
+    def detect_star_reversal(self, symbol: str, timeframe: str, candles: List[Candle]) -> Optional[FibPlan]:
+        """
+        Son kapanan 15m mumlarda uzun orta fitilli Sabah Yıldızı (LONG) veya Akşam Yıldızı (SHORT) arar:
+        - 1. mum: Trend yönünde güçlü gövdeli mum
+        - 2. mum (yıldız): Küçük gövde + 1. ve 3. mumun fitillerinden daha uzun fitil (en dip/en tepede)
+        - 3. mum: Dönüş yönünde güçlü teyit mumu (>= 1. mum gövdesinin yarısı)
+        """
+        if len(candles) < 28:
+            return None
+
+        atr = self.calc_atr(candles, 14)
+        for end_idx in (len(candles) - 2, len(candles) - 3):
+            if end_idx < 22:
+                continue
+            c1, c2, c3 = candles[end_idx - 2], candles[end_idx - 1], candles[end_idx]
+            avg_body = sum(x.body for x in candles[end_idx - 22:end_idx - 2]) / 20.0
+            if avg_body <= 0:
+                continue
+
+            c1_wick = max(c1.high - max(c1.open, c1.close), min(c1.open, c1.close) - c1.low)
+            c3_wick = max(c3.high - max(c3.open, c3.close), min(c3.open, c3.close) - c3.low)
+            c2_upper = c2.high - max(c2.open, c2.close)
+            c2_lower = min(c2.open, c2.close) - c2.low
+            c2_max_wick = max(c2_upper, c2_lower)
+
+            is_star_body = c2.body <= 0.45 * max(c1.body, 1e-12) and c2.body <= 0.42 * c2.range_size
+            has_long_mid_wick = c2_max_wick >= 1.4 * max(c2.body, 1e-12) and c2_max_wick > max(c1_wick, c3_wick)
+            if not (is_star_body and has_long_mid_wick):
+                continue
+
+            win10 = candles[max(0, end_idx - 10):end_idx + 1]
+            hi10 = max(x.high for x in win10)
+            lo10 = min(x.low for x in win10)
+
+            direction: Optional[str] = None
+            stop_price = 0.0
+            label = ""
+            if (
+                c1.is_bearish and c1.body >= 0.9 * avg_body
+                and c3.is_bullish and c3.body >= 0.8 * avg_body
+                and c3.close >= (c1.open + c1.close) / 2.0
+                and min(c1.low, c2.low) <= lo10 * 1.002
+            ):
+                direction = "LONG"
+                stop_price = min(c1.low, c2.low, c3.low) * 0.9985
+                label = "Sabah Yıldızı (Uzun Orta Fitil)"
+            elif (
+                c1.is_bullish and c1.body >= 0.9 * avg_body
+                and c3.is_bearish and c3.body >= 0.8 * avg_body
+                and c3.close <= (c1.open + c1.close) / 2.0
+                and max(c1.high, c2.high) >= hi10 * 0.998
+            ):
+                direction = "SHORT"
+                stop_price = max(c1.high, c2.high, c3.high) * 1.0015
+                label = "Akşam Yıldızı (Uzun Orta Fitil)"
+
+            if not direction:
+                continue
+
+            entry_price = candles[-1].close
+            risk = abs(entry_price - stop_price)
+            if risk <= 0:
+                continue
+            tp1 = entry_price * (1.03 if direction == "LONG" else 0.97)
+            tp2 = entry_price * (1.05 if direction == "LONG" else 0.95)
+            tp3 = entry_price * (1.08 if direction == "LONG" else 0.92)
+            tp4 = entry_price * (1.10 if direction == "LONG" else 0.90)
+            score_14, _, _ = self.evaluate_14_conditions(candles, direction, max(1, (len(candles) - 1) - end_idx))
+            net_r = round(max(1.2, (entry_price * 0.03) / max(risk, 1e-12)), 2)
+
+            return FibPlan(
+                symbol=symbol,
+                timeframe=timeframe,
+                direction=direction,
+                signal_bar_index=end_idx,
+                signal_timestamp=c3.timestamp,
+                anchor_high=max(c1.high, c2.high, c3.high),
+                anchor_low=min(c1.low, c2.low, c3.low),
+                entry_method=label,
+                entry_price=entry_price,
+                stop_price=stop_price,
+                tp1=tp1,
+                tp2=tp2,
+                tp3=tp3,
+                tp4=tp4,
+                fib_levels={"0.0 (Stop)": stop_price, "Giriş": entry_price, "Kâr Al (%30 ROI)": tp1},
+                status="ACTIVE",
+                max_wait_bars=self.max_wait_bars,
+                stop_mode=self.stop_mode,
+                gross_r=net_r,
+                net_r=net_r,
+                grade="A",
+                score_14=max(score_14, 10),
+                confluences=[label, f"ATR={atr[-1]:.5f}"],
+            )
+        return None
+
+    # =========================================================================
     # 4. KRİPTO LEVENT ÖZEL FIBONACCI & PLAN TAKİBİ (ANA SİNYAL MOTORU)
     # =========================================================================
     def build_fib_plan(
