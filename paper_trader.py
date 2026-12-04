@@ -128,13 +128,11 @@ class PaperTradingBot:
     def _analyze_single_coin(self, coin_info: Dict, timeframe: str = "15m", htf: str = "1h") -> Optional[Dict]:
         sym = coin_info["symbol"]
         try:
-            candles = self.connector.fetch_klines(coin_info, interval=timeframe, limit=180)
-            if len(candles) < 65:
+            candles = self.connector.fetch_klines(coin_info, interval=timeframe, limit=60)
+            if len(candles) < 28:
                 return None
-            htf_candles = self.connector.fetch_klines(coin_info, interval=htf, limit=80)
+            # Yalnızca Ninja Trader Academy 15m Uzun Orta Fitilli Sabah/Akşam Yıldızı (Kripto Levent kapalı)
             plan = self.engine.detect_star_reversal(sym, timeframe, candles)
-            if not plan:
-                plan = self.engine.build_fib_plan(sym, timeframe, candles, htf_candles)
             if not plan:
                 return None
             last_price = candles[-1].close
@@ -236,7 +234,7 @@ class PaperTradingBot:
                                 "volatility_score": 20.0,
                                 "confluences": ["MEXC Canlı Pozisyon"],
                                 "fib_levels": {},
-                                "status_note": "Açık (%30 Kâr Al • KL Stop)",
+                                "status_note": "Açık (%30 Kâr Al • Yıldız Stop)",
                                 "opened_at": now_tr_str(),
                             }
                         else:
@@ -249,7 +247,7 @@ class PaperTradingBot:
                             if live_tp > 0:
                                 self.open_positions[k]["tp1"] = live_tp
                                 self.open_positions[k]["tp2"] = live_tp
-                            self.open_positions[k]["status_note"] = "Açık (%30 Kâr Al • KL Stop)"
+                            self.open_positions[k]["status_note"] = "Açık (%30 Kâr Al • Yıldız Stop)"
                 h_resp = self.connector._mexc_private_request("GET", "/api/v1/private/position/list/history_positions", {"page_num": 1, "page_size": 30})
                 if h_resp.get("success") and isinstance(h_resp.get("data"), list):
                     known_ids = {str(c.get("id")) for c in self.closed_trades}
@@ -557,7 +555,7 @@ class PaperTradingBot:
 
         signals: List[Dict] = []
         candidates = top300[:scan_limit]
-        with ThreadPoolExecutor(max_workers=5) as pool:
+        with ThreadPoolExecutor(max_workers=10) as pool:
             futures = [pool.submit(self._analyze_single_coin, c) for c in candidates]
             for fut in as_completed(futures):
                 res = fut.result()

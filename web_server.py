@@ -31,8 +31,8 @@ def background_scanner():
                 continue
             try:
                 if tick % 12 == 0:
-                    # Her 60 saniyede bir genis volatilite taramasi (120 coin)
-                    BOT.run_cycle(scan_limit=120)
+                    # Her 60 saniyede bir 200 coinde 15m Sabah/Aksam Yildizi taramasi
+                    BOT.run_cycle(scan_limit=200)
                 else:
                     # Her 5 saniyede bir MEXC canli pozisyon, bakiye ve fiyat guncellemesi
                     top300 = BOT.connector.fetch_top_volatile_coins(top_n=BOT.top_volatile_count)
@@ -113,7 +113,7 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
       <span id="modeBadge" class="badge badge-run">🟢 CANLI MOD (MEXC VADELİ)</span>
       <span id="runBadge" class="badge badge-run">ÇALIŞIYOR</span>
     </h1>
-    <div class="hint" id="lastScan">Son Tarama: Yükleniyor... | Strateji: Kripto Levent (Stop/Giriş) + %30 ROI Kâr Al (Tam Kapanış)</div>
+    <div class="hint" id="lastScan">Son Tarama: Yükleniyor... | Strateji: 15m Sabah & Akşam Yıldızı (Uzun Orta Fitil) • %30 Kâr Al</div>
   </div>
   <div class="actions">
     <button class="btn-primary" id="mexcBtn" style="background:#f59e0b;" onclick="toggleMexcBox()">🔑 MEXC Bağla</button>
@@ -170,21 +170,21 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
   <div class="kpi">
     <div class="label">Strateji Sinyalleri</div>
     <div class="val" id="kpiSignals">0</div>
-    <div class="sub">14 Koşul A/B Derece Filtreli</div>
+    <div class="sub">15m Uzun Fitilli Sabah & Akşam Yıldızı</div>
   </div>
 </div>
 
 <div class="section">
   <div class="section-head">
     <h2>🔥 Açık Pozisyonlar (Detay ve TradingView Grafiği İçin Satıra Tıklayın ↗)</h2>
-    <span class="hint">Zarar Durdur (SL) Kripto Levent stratejisine göre, Kâr Al ise +%30 ROI'de %100 kapanış olarak uygulanır</span>
+    <span class="hint">Kâr Al +%30 ROI'de %100 kapanış • Zarar Durdur (SL) Sabah/Akşam Yıldızı fitil ucu olarak uygulanır</span>
   </div>
   <div style="overflow-x:auto;">
     <table>
       <thead>
         <tr>
           <th>Parite</th><th>Borsa</th><th>Yön</th><th>Kaldıraç</th><th>Marjin ($ / %)</th><th>Büyüklük ($)</th><th>Derece</th><th>Giriş</th>
-          <th>Anlık Fiyat</th><th>Stop (KL)</th><th>Kâr Al (%30)</th>
+          <th>Anlık Fiyat</th><th>Stop (Yıldız Fitil)</th><th>Kâr Al (%30)</th>
           <th>Anlık Kâr/Zarar (ROI)</th><th>Durum</th><th>İşlem</th>
         </tr>
       </thead>
@@ -207,7 +207,7 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
   <div id="tab-signals" style="overflow-x:auto;">
     <table>
       <thead>
-        <tr><th>Parite</th><th>Borsa</th><th>Yön</th><th>Durum</th><th>Derece</th><th>Fiyat</th><th>Giriş (Fib 0.5)</th><th>Stop (KL)</th><th>Kâr Al (%30)</th><th>Net R</th><th>Volatilite</th><th>İşlem</th></tr>
+        <tr><th>Parite</th><th>Borsa</th><th>Yön</th><th>Durum</th><th>Derece</th><th>Fiyat</th><th>Giriş</th><th>Stop (Fitil)</th><th>Kâr Al (%30)</th><th>Net R</th><th>Volatilite</th><th>İşlem</th></tr>
       </thead>
       <tbody id="signalsBody"></tbody>
     </table>
@@ -389,7 +389,7 @@ async function manualOpenPosition(ev, symbol) {
 
 function renderAll() {
   if (!STATE) return;
-  document.getElementById('lastScan').innerText = 'Son Tarama: ' + (STATE.last_scan_time || '-') + ' | Sadece MEXC Vadeli İşlemler Canlı Akış (5 sn Fiyat Güncellemesi)';
+  document.getElementById('lastScan').innerText = 'Son Tarama: ' + (STATE.last_scan_time || '-') + ' | Strateji: 15m Sabah & Akşam Yıldızı (Uzun Fitil) • %5 Marjin • %30 Kâr Al';
   const openList = Object.values(STATE.open_positions || {});
   const unrealizedSum = openList.reduce((acc, p) => acc + Number(p.unrealized_pnl_usdt || 0), 0);
   const equity = Number(STATE.balance) + unrealizedSum;
@@ -718,7 +718,7 @@ class BotRequestHandler(BaseHTTPRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         if parsed.path == "/api/scan":
             with BOT_LOCK:
-                res = BOT.run_cycle(scan_limit=120)
+                res = BOT.run_cycle(scan_limit=200)
             self._send_json(res)
         elif parsed.path == "/api/open":
             qs = urllib.parse.parse_qs(parsed.query)
